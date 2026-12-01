@@ -26,7 +26,7 @@ spark-lab/
 │   ├── validation.py               # Data and result validation
 │   ├── precipitation_analysis.py   # Planned analysis
 │   ├── extremes_analysis.py        # Planned analysis
-│   └── make_summary.py             # Planned summary helper
+│   └── make_summary.py             # Combines summaries for a run tag
 ├── data/                           # Local input data (not tracked by Git)
 │   ├── country-list.txt
 │   └── gsod/
@@ -36,23 +36,20 @@ spark-lab/
 │       └── 2024/
 ├── output/                         # Generated results (not tracked by Git)
 │   ├── temperature/
-│   │   ├── tempmonthly.csv
-│   │   ├── tempyearly_station.csv
-│   │   ├── tempyearly_country.csv
-│   │   ├── tempyearlytrend.csv
-│   │   ├── tempcountrytrend.csv
-│   │   ├── topwarmingcountries.csv
-│   │   ├── topcoolingcountries.csv
-│   │   └── topmaxtempstations.csv
-│   │   ├── summary.txt
-│   │   └── validation.txt
-│   ├── precipitation/
-│   │   ├── summary.txt
-│   │   └── validation.txt
-│   ├── extremes/
-│   │   ├── summary.txt
-│   │   └── validation.txt
-│   └── summary.txt                # Combined by make_summary.py
+│   │   └── local4_3y/              # Example run tag
+│   │       ├── tempmonthly.csv
+│   │       ├── tempyearly_station.csv
+│   │       ├── tempyearly_country.csv
+│   │       ├── tempyearlytrend.csv
+│   │       ├── tempcountrytrend.csv
+│   │       ├── topwarmingcountries.csv
+│   │       ├── topcoolingcountries.csv
+│   │       ├── topmaxtempstations.csv
+│   │       ├── summary_temperature.txt
+│   │       └── validation_temperature.txt
+│   ├── precipitation/<run-tag>/    # Planned analysis output
+│   ├── extremes/<run-tag>/         # Planned analysis output
+│   └── summary_local4_3y.txt       # Combined summary example
 ├── .venv/                          # Python virtual environment
 └── README.md
 ```
@@ -114,17 +111,29 @@ From the project root:
 
 ```bash
 source .venv/bin/activate
-python src/temperature_analysis.py
+python src/temperature_analysis.py --cores 4 --years 3
 ```
 
-The analysis reads `data/gsod/202[234]/*.csv` by default; the `dev/` subset is
-not included. It writes CSV results under `output/temperature/`, with
-`summary.txt` and `validation.txt` in that subdirectory. Each analysis will
-keep its own summary and validation report; after all three analyses have run,
-create the combined `output/summary.txt` with:
+Options:
+
+- `--cores`: 1, 2, or 4 Spark local cores (default: 4).
+- `--years`: `1` for 2022, `2` for 2022–2023, or `3` for 2022–2024
+  (default: 3). `dev` is currently an alias for the one-year 2022 run.
+
+Each run gets a tag of the form `local<cores>_<years>y`, for example
+`local4_3y`. Temperature results are written to
+`output/temperature/<run-tag>/`. The folder contains CSV results,
+`summary_temperature.txt`, and `validation_temperature.txt`. The `dev/` data
+folder is not selected by `--years dev` at present.
+
+After all three analyses have produced their summaries for the same run tag,
+combine them with:
 
 ```bash
-python src/make_summary.py
+python src/make_summary.py --cores 4 --years 3
 ```
 
-The Spark UI is available at `http://localhost:4040` while the job runs.
+This writes `output/summary_local4_3y.txt` for the example above.
+
+After the analysis completes, the script waits for Enter before stopping Spark.
+While it waits, inspect persisted RDDs at `http://localhost:4040/storage/`.

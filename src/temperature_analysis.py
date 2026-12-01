@@ -1,16 +1,26 @@
 # src/temperature_analysis.py
 import os
+import argparse
 from operator import add
 
 from data_loader import create_spark_session, load_data
 from io_utils import save_csv, write_text
 from validation import build_validation_report
 
-INPUT_GLOB = "data/gsod/202[234]/*.csv"
-YEARS = 3                 # years required for a consistent station
-MIN_DAYS = 300            # minimum valid days per station and year
-MIN_STATIONS = 3          # minimum consistent stations per country for Top-10
-SUBDIR = "temperature"    # subdirectory for output files
+MIN_DAYS = 300
+MIN_STATIONS = 3
+SUBDIR = "temperature"
+
+
+def build_input_glob(years):
+    if years == 1:
+        return "data/gsod/2022/*.csv"
+    elif years == 2:
+        return "data/gsod/202[23]/*.csv"
+    elif years == 3:
+        return "data/gsod/202[234]/*.csv"
+    else:
+        raise ValueError("years must be 1, 2, or 3")
 
 
 def slope(points):
@@ -50,7 +60,7 @@ def yearly_temperature_per_station(records):
     )
 
 
-def consistent_stations(yearly_station, years=YEARS, min_days=MIN_DAYS):
+def consistent_stations(yearly_station, years, min_days=MIN_DAYS):
     enough = yearly_station.filter(lambda r: r[5] >= min_days)
     good_keys = (
         enough
@@ -88,7 +98,7 @@ def temperature_trend_per_station(stable_station):
     )
 
 
-def temperature_trend_per_country(yearly_country):
+def temperature_trend_per_country(yearly_country, years):
     return (
         yearly_country
         .map(lambda r: (r[0], (r[1], r[2], r[4])))
@@ -101,17 +111,17 @@ def temperature_trend_per_country(yearly_country):
     )
 
 
-def _valid_for_ranking(r):
-    return r[0] != "UNMAPPED" and r[1] == YEARS and r[2] >= MIN_STATIONS
+def _valid_for_ranking(r, years):
+    return r[0] != "UNMAPPED" and r[1] == years and r[2] >= MIN_STATIONS
 
 
-def top_warming_countries(trend_country, n=10):
-    return (trend_country.filter(_valid_for_ranking)
+def top_warming_countries(trend_country, years, n=10):
+    return (trend_country.filter(lambda r: _valid_for_ranking(r, years))
             .sortBy(lambda r: r[3], ascending=False).take(n))
 
 
-def top_cooling_countries(trend_country, n=10):
-    return (trend_country.filter(_valid_for_ranking)
+def top_cooling_countries(trend_country, years, n=10):
+    return (trend_country.filter(lambda r: _valid_for_ranking(r, years))
             .sortBy(lambda r: r[3], ascending=True).take(n))
 
 
@@ -131,71 +141,112 @@ def top_max_temperature_stations(records, n=10):
     return (
         records
         .filter(lambda r: r[8] is not None)
-        .map(lambda r: (r[8], r[5], r[6], r[1]))   # tempmax, station, country, date
+        .map(lambda r: (r[8], r[5], r[6], r[1]))
         .takeOrdered(n, key=lambda t: -t[0])
     )
 
 
 def save_results(sc, monthly, yearly_station, yearly_country, trend_station,
-                 trend_country, top_warming, top_cooling, top_stations, warmest):
+                 trend_country, top_warming, top_cooling, top_stations, warmest,
+                 run_tag):
     ranked = lambda rows: [(i + 1,) + row for i, row in enumerate(rows)]
     country_header = "rank,countryname,nyears,nstations,trendcperyear"
 
     save_csv(sc, monthly, "countryname,stationid,stationname,year,month,avgtempc,ndays",
-             "tempmonthly", subdir=SUBDIR)
+             "tempmonthly", subdir=SUBDIR, run_tag=run_tag)
     save_csv(sc, yearly_station, "countryname,stationid,stationname,year,avgtempc,ndays",
-             "tempyearly_station", subdir=SUBDIR)
+             "tempyearly_station", subdir=SUBDIR, run_tag=run_tag)
     save_csv(sc, yearly_country, "countryname,year,avgtempc,nstationdays,nstations",
-             "tempyearly_country", subdir=SUBDIR)
+             "tempyearly_country", subdir=SUBDIR, run_tag=run_tag)
     save_csv(sc, trend_station, "countryname,stationid,stationname,nyears,trendcperyear",
-             "tempyearlytrend", subdir=SUBDIR)
+             "tempyearlytrend", subdir=SUBDIR, run_tag=run_tag)
     save_csv(sc, trend_country, "countryname,nyears,nstations,trendcperyear",
-             "tempcountrytrend", subdir=SUBDIR)
-    save_csv(sc, ranked(top_warming), country_header, "topwarmingcountries", subdir=SUBDIR)
-    save_csv(sc, ranked(top_cooling), country_header, "topcoolingcountries", subdir=SUBDIR)
+             "tempcountrytrend", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, ranked(top_warming), country_header, "topwarmingcountries", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, ranked(top_cooling), country_header, "topcoolingcountries", subdir=SUBDIR, run_tag=run_tag)
     save_csv(sc, [(i + 1, t[1], t[2], t[3], t[0]) for i, t in enumerate(top_stations)],
-             "rank,stationname,countryname,date,tempmaxc", "topmaxtempstations", subdir=SUBDIR)
+             "rank,stationname,countryname,date,tempmaxc", "topmaxtempstations", subdir=SUBDIR, run_tag=run_tag)
 
-    write_text("summary.txt", [
-        "warmestyear," + str(warmest[0]),
-        "warmestyear_avgtempc," + str(round(warmest[1], 3)),
-        "# global mean per year, weighted by station-days, consistent stations only",
-    ], subdir=SUBDIR)
+    lines = [
+        "TEMPERATURE ANALYSIS SUMMARY (GSOD 2022-2024)",
+        "",
+        "Temperature",
+        "  Warmest year:               {} ({:.3f} C, station-day weighted mean)".format(
+            warmest[0], warmest[1]),
+    ]
+
+    if top_warming:
+        lines.append(
+            "  Strongest warming tendency: {} (+{:.3f} C/year, {} stations)".format(
+                top_warming[0][0], top_warming[0][3], top_warming[0][2]))
+    else:
+        lines.append("  Strongest warming tendency: n/a (need at least 2 years)")
+
+    if top_cooling:
+        lines.append(
+            "  Strongest cooling tendency: {} ({:.3f} C/year, {} stations)".format(
+                top_cooling[0][0], top_cooling[0][3], top_cooling[0][2]))
+    else:
+        lines.append("  Strongest cooling tendency: n/a (need at least 2 years)")
+
+    if top_stations:
+        lines.append(
+            "  Hottest daily maximum:      {:.1f} C at {}, {}, {}".format(
+                top_stations[0][0], top_stations[0][1], top_stations[0][2],
+                top_stations[0][3]))
+    else:
+        lines.append("  Hottest daily maximum: n/a")
+
+    write_text("summary_temperature.txt", lines, subdir=SUBDIR, run_tag=run_tag)
 
 
 if __name__ == "__main__":
-    spark = create_spark_session()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--cores", type=int, default=4, choices=[1, 2, 4])
+    parser.add_argument("--years", default="3",
+                        help="1, 2, 3, or 'dev' (= 1 year)")
+    args = parser.parse_args()
+
+    years = 1 if args.years == "dev" else int(args.years)
+    RUN_TAG = f"local{args.cores}_{years}y"
+    input_glob = build_input_glob(years)
+
+    spark = create_spark_session(cores=args.cores)
     sc = spark.sparkContext
     here = os.path.dirname(os.path.abspath(__file__))
     for module in ("io_utils.py", "validation.py"):
         sc.addPyFile(os.path.join(here, module))
 
     try:
-        records, counters = load_data(spark, INPUT_GLOB)
+        records, counters = load_data(spark, input_glob)
 
-        n_records = records.count()    # first action: fills the accumulators once
+        n_records = records.count()
         counter_values = {k: v.value for k, v in counters.items()}
 
         monthly = monthly_temperature_per_station(records).cache()
         yearly_station = yearly_temperature_per_station(records).cache()
-        stable_station = consistent_stations(yearly_station).cache()
+        stable_station = consistent_stations(yearly_station, years).cache()
         yearly_country = yearly_temperature_per_country(stable_station).cache()
         trend_station = temperature_trend_per_station(stable_station).cache()
-        trend_country = temperature_trend_per_country(yearly_country).cache()
+        trend_country = temperature_trend_per_country(yearly_country, years).cache()
 
-        top_warming = top_warming_countries(trend_country)
-        top_cooling = top_cooling_countries(trend_country)
+        top_warming = top_warming_countries(trend_country, years)
+        top_cooling = top_cooling_countries(trend_country, years)
         years_global, warmest = warmest_year(yearly_country)
         top_stations = top_max_temperature_stations(records)
 
         save_results(sc, monthly, yearly_station, yearly_country, trend_station,
-                     trend_country, top_warming, top_cooling, top_stations, warmest)
+                     trend_country, top_warming, top_cooling, top_stations, warmest,
+                     run_tag=RUN_TAG)
 
         report = build_validation_report(
             records, monthly, yearly_station, n_records, counter_values,
             years_global, top_warming, top_cooling, top_stations, MIN_DAYS)
-        write_text("validation.txt", report, subdir=SUBDIR)
+        write_text("validation_temperature.txt", report, subdir=SUBDIR, run_tag=RUN_TAG)
         print("\n".join(report))
+
+        # Wait for user input to keep Spark UI available
+        input("Spark UI: http://localhost:4040/storage/ - press Enter to stop Spark")
 
     finally:
         spark.stop()

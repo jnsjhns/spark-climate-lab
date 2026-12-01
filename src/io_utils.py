@@ -14,8 +14,8 @@ def to_csv_line(row):
     return buf.getvalue()
 
 
-def save_csv(sc, rows, header, name, subdir=""):
-    out_dir = os.path.join(OUTPUT_DIR, subdir)
+def save_csv(sc, rows, header, name, subdir="", run_tag=""):
+    out_dir = os.path.join(OUTPUT_DIR, subdir, run_tag) if run_tag else os.path.join(OUTPUT_DIR, subdir)
     os.makedirs(out_dir, exist_ok=True)
     tmp = os.path.join(out_dir, "_tmp_" + name)
     final = os.path.join(out_dir, name + ".csv")
@@ -33,8 +33,8 @@ def save_csv(sc, rows, header, name, subdir=""):
     shutil.rmtree(tmp, ignore_errors=True)
 
 
-def write_text(name, lines, subdir=""):
-    out_dir = os.path.join(OUTPUT_DIR, subdir)
+def write_text(name, lines, subdir="", run_tag=""):
+    out_dir = os.path.join(OUTPUT_DIR, subdir, run_tag) if run_tag else os.path.join(OUTPUT_DIR, subdir)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, name), "w") as fh:
         fh.write("\n".join(lines) + "\n")

@@ -29,14 +29,16 @@ COUNTER_NAMES = [
 # 13 fog, 14 rain, 15 snow, 16 hail, 17 thunder, 18 tornado, 19 FIPS code
 
 
-def create_spark_session():
-    spark = (SparkSession.builder
-             .appName("ClimateAnalysis")
-             .master("local[4]")
-             .config("spark.driver.memory", "6g")
-             .config("spark.local.dir", SPARK_LOCAL_DIR)
-             .config("spark.default.parallelism", str(PARTITION_COUNT))
-             .getOrCreate())
+def create_spark_session(cores=4):
+    master = f"local[{cores}]"
+    spark = (
+        SparkSession.builder
+        .appName("ClimateAnalysis")
+        .master(master)
+        .config("spark.local.dir", SPARK_LOCAL_DIR)
+        .config("spark.default.parallelism", str(PARTITION_COUNT))
+        .getOrCreate()
+    )
     spark.sparkContext.setLogLevel("ERROR")
     return spark
 
