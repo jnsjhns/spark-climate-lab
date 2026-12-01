@@ -70,7 +70,8 @@ def build_validation_report(records, monthly, yearly_station, n_records,
                             top_cooling, top_stations, min_days):
     mins, maxs, bad = field_statistics(records)
 
-    lines = ["VALIDATION REPORT", "", f"Records parsed: {n_records}", "",
+    lines = ["TEMPERATURE VALIDATION (GSOD 2022-2024)",
+             "", f"Records parsed: {n_records}", "",
              "Record counters (accumulators):"]
     lines += [f"  {k}: {v}" for k, v in counter_values.items()]
 

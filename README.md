@@ -44,8 +44,15 @@ spark-lab/
 │   │   ├── topwarmingcountries.csv
 │   │   ├── topcoolingcountries.csv
 │   │   └── topmaxtempstations.csv
-│   ├── summary.txt
-│   └── validation.txt
+│   │   ├── summary.txt
+│   │   └── validation.txt
+│   ├── precipitation/
+│   │   ├── summary.txt
+│   │   └── validation.txt
+│   ├── extremes/
+│   │   ├── summary.txt
+│   │   └── validation.txt
+│   └── summary.txt                # Combined by make_summary.py
 ├── .venv/                          # Python virtual environment
 └── README.md
 ```
@@ -112,6 +119,12 @@ python src/temperature_analysis.py
 
 The analysis reads `data/gsod/202[234]/*.csv` by default; the `dev/` subset is
 not included. It writes CSV results under `output/temperature/`, with
-`output/summary.txt` and `output/validation.txt` at the output root.
+`summary.txt` and `validation.txt` in that subdirectory. Each analysis will
+keep its own summary and validation report; after all three analyses have run,
+create the combined `output/summary.txt` with:
+
+```bash
+python src/make_summary.py
+```
 
 The Spark UI is available at `http://localhost:4040` while the job runs.

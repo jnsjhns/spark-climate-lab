@@ -160,7 +160,7 @@ def save_results(sc, monthly, yearly_station, yearly_country, trend_station,
         "warmestyear," + str(warmest[0]),
         "warmestyear_avgtempc," + str(round(warmest[1], 3)),
         "# global mean per year, weighted by station-days, consistent stations only",
-    ])
+    ], subdir=SUBDIR)
 
 
 if __name__ == "__main__":
@@ -194,7 +194,7 @@ if __name__ == "__main__":
         report = build_validation_report(
             records, monthly, yearly_station, n_records, counter_values,
             years_global, top_warming, top_cooling, top_stations, MIN_DAYS)
-        write_text("validation.txt", report)
+        write_text("validation.txt", report, subdir=SUBDIR)
         print("\n".join(report))
 
     finally:
