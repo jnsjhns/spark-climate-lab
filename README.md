@@ -19,10 +19,27 @@ The project uses Apache Spark and the RDD API to analyse NOAA GSOD
 
 ```text
 spark-lab/
-├── src/                 # Spark application source code
-├── data/                # Local NOAA GSOD data (not tracked by Git)
-├── output/              # Generated results (not tracked by Git)
-├── .venv/               # Python virtual environment (not tracked by Git)
+├── src/                          # Spark application source code
+│   ├── data_loader.py            # Loads, cleans and enriches GSOD data
+│   ├── temperature_analysis.py   # Analysis A: temperature statistics
+│   ├── precipitation_analysis.py # Analysis B: precipitation statistics
+│   └── extremes_analysis.py      # Analysis C: extreme weather events
+├── data/                         # Local NOAA GSOD data (not tracked by Git)
+│   ├── country-list.txt
+│   └── gsod/
+│       ├── dev/                  # Small CSV subset for fast development
+│       ├── 2022/                 # Yearly GSOD input data
+│       ├── 2023/                 # Yearly GSOD input data
+│       └── 2024/                 # Yearly GSOD input data
+├── output/                       # Generated results (not tracked by Git)
+│   ├── tempmonthly/
+│   ├── tempyearlytrend/
+│   ├── precipseasonal/
+│   ├── topmaxtempstations/
+│   ├── extremesbycountry/
+│   └── summary.txt
+├── .venv/                        # Python virtual environment (not tracked by Git)
+├── .gitignore
 └── README.md
 ```
 
@@ -69,6 +86,7 @@ https://www.ncei.noaa.gov/pub/data/noaa/country-list.txt
 Place the yearly CSV files under:
 
 ```text
+data/gsod/dev/   # 30 CSV files for development
 data/gsod/2022/
 data/gsod/2023/
 data/gsod/2024/

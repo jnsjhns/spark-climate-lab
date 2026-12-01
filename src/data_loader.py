@@ -1,6 +1,7 @@
 # src/data_loader.py
 import csv
 from pyspark.sql import SparkSession
+from pyspark import StorageLevel
 
 
 def create_spark_session():
@@ -80,10 +81,14 @@ def load_data(spark):
                  .collectAsMap())
     country_bc = sc.broadcast(countries)
 
-    rdd = (sc.textFile("data/gsod/2022/*.csv")          # *.csv skips any leftover Zone.Identifier files
+    ''' SET TO DEV FOLDER WITH ONLY 30 CSV files '''
+    rdd = (sc.textFile("data/gsod/dev/*.csv")           # *.csv skips any leftover Zone.Identifier files
            .filter(lambda l: "STATION" not in l[:10])   # remove the header line of every file
            .map(lambda line: parse(line, country_bc.value, bad))
            .filter(lambda row: row is not None))        # drop malformed lines
+
+    rdd = rdd.persist(StorageLevel.MEMORY_AND_DISK)     # persist the RDD in memory and disk to avoid re-computation
+
     return rdd, bad
 
 if __name__ == "__main__":
