@@ -25,15 +25,40 @@ def parse(line):
     try:
         f = next(csv.reader([line]))        # quote-aware parsing (station names contain commas)
         code = f[5].strip()[-2:]            # NAME ends with the FIPS country code
-        return (f[0], f[1], f[5],           # station id, date, station name
-                country_bc.value.get(code, "UNMAPPED"),            # country name
-                num(f[6],  9999.9, lambda v: (v - 32) * 5 / 9),    # mean temp in C
-                num(f[20], 9999.9, lambda v: (v - 32) * 5 / 9),    # max temp in C
-                num(f[22], 9999.9, lambda v: (v - 32) * 5 / 9),    # min temp in C
-                num(f[24], 99.99,  lambda v: v * 25.4),            # precipitation in mm
-                num(f[16], 999.9,  lambda v: v * 1.852),           # mean wind in km/h
-                num(f[19], 999.9,  lambda v: v * 1.852),           # gust in km/h
-                f[27])                                             # FRSHTT, kept as string
+
+        date = f[1]
+        year = int(date[:4])
+        month = int(date[5:7])
+        lat = float(f[8])
+
+        if lat >= 0:
+            if month in (12, 1, 2):
+                season = "winter"
+            elif month in (3, 4, 5):
+                season = "spring"
+            elif month in (6, 7, 8):
+                season = "summer"
+            else:
+                season = "autumn"
+        else:
+            if month in (12, 1, 2):
+                season = "summer"
+            elif month in (3, 4, 5):
+                season = "autumn"
+            elif month in (6, 7, 8):
+                season = "winter"
+            else:
+                season = "spring"
+
+        return (f[0], date, year, month, season, f[5],   # station id, date, year, month, season, station name
+                country_bc.value.get(code, "UNMAPPED"),   # country name
+                num(f[6],  9999.9, lambda v: (v - 32) * 5 / 9),   # mean temp in C
+                num(f[20], 9999.9, lambda v: (v - 32) * 5 / 9),   # max temp in C
+                num(f[22], 9999.9, lambda v: (v - 32) * 5 / 9),   # min temp in C
+                num(f[24], 99.99,  lambda v: v * 25.4),           # precipitation in mm
+                num(f[16], 999.9,  lambda v: v * 1.852),          # mean wind in km/h
+                num(f[19], 999.9,  lambda v: v * 1.852),          # gust in km/h
+                f[27])                                            # FRSHTT, kept as string
     except Exception:
         bad.add(1)                          # count malformed line
         return None
@@ -44,7 +69,7 @@ rdd = (sc.textFile("data/gsod/2022/*.csv")          # *.csv skips any leftover Z
        .filter(lambda r: r is not None))            # drop malformed lines
 
 # Print 5 sample records (milestone of session 1)
-for row in rdd.take(10):
+for row in rdd.take(5):
     print(row)
 print("malformed lines:", bad.value)
 
