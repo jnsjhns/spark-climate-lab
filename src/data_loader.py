@@ -1,27 +1,21 @@
+# src/data_loader.py
 import csv
 from pyspark.sql import SparkSession
 
-# Start Spark (local mode, use all CPU cores)
-spark = SparkSession.builder.appName("ClimateAnalysis").master("local[*]").getOrCreate()
-sc = spark.sparkContext
-sc.setLogLevel("ERROR")
 
-# Accumulator: counts lines that could not be parsed
-bad = sc.accumulator(0)
+def create_spark_session():
+    spark = SparkSession.builder.appName("ClimateAnalysis").master("local[*]").getOrCreate()
+    spark.sparkContext.setLogLevel("ERROR")
+    return spark
 
-# Load country list: FIPS code -> country name, then broadcast it to all executors
-countries = (sc.textFile("data/country-list.txt")
-             .filter(lambda l: len(l) > 3 and not l.startswith(("FIPS", "-")))  # skip header lines
-             .map(lambda l: (l[:2], l[2:].strip()))
-             .collectAsMap())
-country_bc = sc.broadcast(countries)
 
 def num(x, missing, convert):
     # Check for the missing-value code FIRST, then convert the unit
     v = float(x)
     return None if v == missing else convert(v)
 
-def parse(line):
+
+def parse(line, countries, bad):
     try:
         f = next(csv.reader([line]))        # quote-aware parsing (station names contain commas)
         code = f[5].strip()[-2:]            # NAME ends with the FIPS country code
@@ -61,7 +55,7 @@ def parse(line):
         tornado = frshtt[5] == '1'
 
         return (f[0], date, year, month, season, f[5],   # station id, date, year, month, season, station name
-                country_bc.value.get(code, "UNMAPPED"),   # country name
+                countries.get(code, "UNMAPPED"),         # country name
                 num(f[6],  9999.9, lambda v: (v - 32) * 5 / 9),   # mean temp in C
                 num(f[20], 9999.9, lambda v: (v - 32) * 5 / 9),   # max temp in C
                 num(f[22], 9999.9, lambda v: (v - 32) * 5 / 9),   # min temp in C
@@ -74,16 +68,31 @@ def parse(line):
         bad.add(1)                          # count malformed line
         return None
 
-rdd = (sc.textFile("data/gsod/2022/*.csv")          # *.csv skips any leftover Zone.Identifier files
-       .filter(lambda l: "STATION" not in l[:10])   # remove the header line of every file
-       .map(parse)
-       .filter(lambda r: r is not None))            # drop malformed lines
 
-# Print 5 sample records (milestone of session 1)
-for row in rdd.take(5):
-    print(row)
-print("malformed lines:", bad.value)
+def load_data(spark):
+    sc = spark.sparkContext
+    sc.addPyFile(__file__)
 
-input("Spark UI: http://localhost:4040 - press Enter to exit")  # keeps the app alive
+    bad = sc.accumulator(0)
+    countries = (sc.textFile("data/country-list.txt")
+                 .filter(lambda l: len(l) > 3 and not l.startswith(("FIPS", "-")))  # skip header lines
+                 .map(lambda l: (l[:2], l[2:].strip()))
+                 .collectAsMap())
+    country_bc = sc.broadcast(countries)
 
-spark.stop()
+    rdd = (sc.textFile("data/gsod/2022/*.csv")          # *.csv skips any leftover Zone.Identifier files
+           .filter(lambda l: "STATION" not in l[:10])   # remove the header line of every file
+           .map(lambda line: parse(line, country_bc.value, bad))
+           .filter(lambda row: row is not None))        # drop malformed lines
+    return rdd, bad
+
+if __name__ == "__main__":
+    spark = create_spark_session()
+    try:
+        rdd, _ = load_data(spark)
+        for row in rdd.take(5):
+            print(row)
+
+        input("Spark UI: http://localhost:4040 - press Enter to exit")  # keeps the app alive
+    finally:
+        spark.stop()
