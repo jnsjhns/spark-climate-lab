@@ -26,6 +26,7 @@ def parse(line):
         f = next(csv.reader([line]))        # quote-aware parsing (station names contain commas)
         code = f[5].strip()[-2:]            # NAME ends with the FIPS country code
 
+        # Determine the season based on the month and latitude
         date = f[1]
         year = int(date[:4])
         month = int(date[5:7])
@@ -50,6 +51,15 @@ def parse(line):
             else:
                 season = "spring"
 
+        #  FRSHTT is a 6-character string, each character is either 0 or 1, indicating whether the following events occurred on that day:
+        frshtt = f[27]
+        fog = frshtt[0] == '1'
+        rain = frshtt[1] == '1'
+        snow = frshtt[2] == '1'
+        hail = frshtt[3] == '1'
+        thunder = frshtt[4] == '1'
+        tornado = frshtt[5] == '1'
+
         return (f[0], date, year, month, season, f[5],   # station id, date, year, month, season, station name
                 country_bc.value.get(code, "UNMAPPED"),   # country name
                 num(f[6],  9999.9, lambda v: (v - 32) * 5 / 9),   # mean temp in C
@@ -58,7 +68,8 @@ def parse(line):
                 num(f[24], 99.99,  lambda v: v * 25.4),           # precipitation in mm
                 num(f[16], 999.9,  lambda v: v * 1.852),          # mean wind in km/h
                 num(f[19], 999.9,  lambda v: v * 1.852),          # gust in km/h
-                f[27])                                            # FRSHTT, kept as string
+                fog, rain, snow, hail, thunder, tornado           # FRSHTT flags
+                )
     except Exception:
         bad.add(1)                          # count malformed line
         return None
