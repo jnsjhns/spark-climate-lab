@@ -4,7 +4,7 @@ import os
 from pyspark.sql import SparkSession
 from pyspark import StorageLevel
 
-PARTITION_COUNT = 200
+PARTITION_COUNT = int(os.environ.get("SPARK_PARTITIONS", "4"))
 SPARK_LOCAL_DIR = os.environ.get("SPARK_LOCAL_DIR", "/var/tmp")
 DEFAULT_GLOB = "data/gsod/2022/*.csv"
 
@@ -75,8 +75,8 @@ def parse(line, countries, counters):
         counters["header_lines_removed"].add(1)
         return None
     try:
-        f = next(csv.reader([line]))
-        if len(f) < 28:
+        f = next(csv.reader([line], strict=True))
+        if len(f) != 28:
             counters["too_few_fields"].add(1)
             return None
 
@@ -86,7 +86,7 @@ def parse(line, countries, counters):
         month = int(date[5:7])
 
         try:
-            lat = float(f[8])
+            lat = float(f[2])
         except ValueError:
             lat = None
             counters["missing_lat"].add(1)
@@ -111,7 +111,7 @@ def parse(line, countries, counters):
         )
         counters["valid_records"].add(1)
         return record
-    except (ValueError, IndexError):
+    except (ValueError, IndexError, csv.Error, StopIteration):
         counters["bad_value"].add(1)
         return None
 
