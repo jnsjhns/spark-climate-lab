@@ -28,6 +28,15 @@ COUNTER_NAMES = [
 # 7 avg temp C, 8 max temp C, 9 min temp C, 10 precip mm, 11 wind km/h, 12 gust km/h,
 # 13 fog, 14 rain, 15 snow, 16 hail, 17 thunder, 18 tornado, 19 FIPS code
 
+def build_input_glob(years):
+    if years == 1:
+        return "data/gsod/2022/*.csv"
+    elif years == 2:
+        return "data/gsod/202[23]/*.csv"
+    elif years == 3:
+        return "data/gsod/202[234]/*.csv"
+    else:
+        raise ValueError("years must be 1, 2, or 3")
 
 def create_spark_session(cores=4):
     master = f"local[{cores}]"
@@ -70,6 +79,21 @@ def f_to_c(v):
     return (v - 32) * 5 / 9
 
 
+def parse_precipitation(value, attribute, counters):
+    # Convert the precipitation value to a number
+    precip = float(value)
+    attribute = attribute.strip().upper()
+
+    # Exclude missing or incomplete precipitation reports
+    if precip == 99.99 or attribute not in (
+        "A", "B", "C", "D", "E", "F", "G"
+    ):
+        counters["missing_precip"].add(1)
+        return None
+
+    # Convert inches to millimetres
+    return precip * 25.4
+
 def parse(line, countries, counters):
     if "STATION" in line[:10]:
         counters["header_lines_removed"].add(1)
@@ -103,7 +127,7 @@ def parse(line, countries, counters):
             num(f[6],  9999.9, f_to_c, counters, "missing_avg_temp"),
             num(f[20], 9999.9, f_to_c, counters, "missing_max_temp"),
             num(f[22], 9999.9, f_to_c, counters, "missing_min_temp"),
-            num(f[24], 99.99,  lambda v: v * 25.4, counters, "missing_precip"),
+            parse_precipitation(f[24], f[25], counters),
             num(f[16], 999.9,  lambda v: v * 1.852, counters, "missing_wind"),
             num(f[19], 999.9,  lambda v: v * 1.852, counters, "missing_gust"),
             flags[0], flags[1], flags[2], flags[3], flags[4], flags[5],
@@ -137,12 +161,71 @@ def load_data(spark, input_glob=DEFAULT_GLOB):
 
 
 if __name__ == "__main__":
-    spark = create_spark_session()
+
+    spark = create_spark_session(cores=2)
+
     try:
         rdd, counters = load_data(spark)
-        print(rdd.count())
+
+        print("\nTotal valid records:", rdd.count())
+
+        print("\nNumber of RDD partitions:", rdd.getNumPartitions())
+
+        print("\nFirst five cleaned records:")
         for row in rdd.take(5):
             print(row)
-        print({k: v.value for k, v in counters.items()})
+
+        print("\nRecord counters:")
+        for name, counter in counters.items():
+            print(f"{name}: {counter.value}")
+
+        # Check unmapped FIPS country codes
+        print("\nUnmapped country codes:")
+
+        unmapped = (
+            rdd.filter(lambda r: r[6] == "UNMAPPED")
+            .map(lambda r: (r[19], 1))
+            .reduceByKey(lambda a, b: a + b)
+            .collect()
+        )
+
+        for code, count in sorted(unmapped):
+            print(code, count)
+
+        # Sample station country mappings
+        print("\nSample station country mappings:")
+
+        stations = (
+            rdd.filter(lambda r: r[6] != "UNMAPPED")
+            .map(lambda r: (r[6], (r[0], r[5], r[19], r[6])))
+            .reduceByKey(lambda a, b: min(a, b))
+            .values()
+            .take(5)
+        )
+
+        for station in stations:
+            print(station)
+
+        # Check Southern Hemisphere seasons
+        print("\nAustralian stations - January:")
+
+        australia_jan = rdd.filter(
+            lambda r: r[6] == "AUSTRALIA" and r[3] == 1
+        ).take(3)
+
+        for row in australia_jan:
+            print(row[:7])
+
+        print("\nAustralian stations - July:")
+
+        australia_jul = rdd.filter(
+            lambda r: r[6] == "AUSTRALIA" and r[3] == 7
+        ).take(3)
+
+        for row in australia_jul:
+            print(row[:7])
+
+        print("\nEnrichment validation completed.")
+
     finally:
         spark.stop()
