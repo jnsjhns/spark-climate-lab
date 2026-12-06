@@ -4,6 +4,12 @@
 import argparse
 import math
 import time
+import hashlib
+
+from data_loader import (
+    parse,
+    COUNTER_NAMES
+)
 
 from pyspark import StorageLevel
 from data_loader import (
@@ -88,6 +94,164 @@ def compare_results(group_results, reduce_results):
     return True
 
 
+# Map country codes using a broadcast dictionary
+def map_with_broadcast(records, country_bc):
+    return records.map(
+        lambda r: (
+            r[:6]
+            + (country_bc.value.get(r[19], "UNMAPPED"),)
+            + r[7:]
+        )
+    )
+
+
+# Map country codes using an RDD join
+def map_with_join(records, countries):
+    return (
+        records
+        .map(lambda r: (r[19], r))
+        .leftOuterJoin(countries, PARTITION_COUNT)
+        .map(
+            lambda item: (
+                item[1][0][:6]
+                + (item[1][1] or "UNMAPPED",)
+                + item[1][0][7:]
+            )
+        )
+    )
+
+
+# Generate a checksum to compare mapped records
+def record_checksum(record):
+    value = repr(record).encode("utf-8")
+    return int.from_bytes(
+        hashlib.sha256(value).digest(), "big"
+    )
+
+
+# Count records and calculate a checksum
+def mapping_stats(records):
+    return (
+        records
+        .map(
+            lambda r: (
+                1,
+                int(r[6] == "UNMAPPED"),
+                record_checksum(r)
+            )
+        )
+        .fold(
+            (0, 0, 0),
+            lambda a, b: (
+                a[0] + b[0],
+                a[1] + b[1],
+                a[2] + b[2]
+            )
+        )
+    )
+
+
+# Execute a country-mapping method
+def run_mapping(sc, name, mapped_records):
+    sc.setJobGroup(name, name)
+
+    start = time.perf_counter()
+
+    stats = mapping_stats(mapped_records)
+
+    elapsed = time.perf_counter() - start
+
+    print(f"\n{name}")
+    print(f"Execution time: {elapsed:.3f} seconds")
+    print(f"Total records: {stats[0]}")
+    print(f"Unmapped records: {stats[1]}")
+
+    return stats, elapsed
+
+
+def run_country_mapping(spark, input_glob):
+    sc = spark.sparkContext
+    sc.addPyFile("src/data_loader.py")
+
+    print("\nE2.2 - COUNTRY MAPPING COMPARISON")
+    print(f"Spark master: {sc.master}")
+    print(f"Configured partitions: {PARTITION_COUNT}")
+
+    sc.setJobGroup(
+        "mapping-preprocessing",
+        "Prepare country mapping inputs"
+    )
+
+    counters = {
+        name: sc.accumulator(0)
+        for name in COUNTER_NAMES
+    }
+
+    # Load the country lookup table
+    countries = (
+        sc.textFile("data/country-list.txt")
+        .filter(
+            lambda l: len(l) > 3
+            and not l.startswith(("FIPS", "-"))
+        )
+        .map(lambda l: (l[:2], l[2:].strip()))
+    )
+
+    country_dict = countries.collectAsMap()
+
+    # Use the same unique country entries for both methods
+    countries = sc.parallelize(
+        list(country_dict.items()), 2
+    ).persist(StorageLevel.MEMORY_AND_DISK)
+
+    countries.count()
+
+    country_bc = sc.broadcast(country_dict)
+
+    # Parse weather records without assigning country names
+    records = (
+        sc.textFile(input_glob)
+        .coalesce(PARTITION_COUNT)
+        .map(lambda line: parse(line, {}, counters))
+        .filter(lambda r: r is not None)
+        .persist(StorageLevel.MEMORY_AND_DISK)
+    )
+
+    total = records.count()
+
+    print(f"Total weather records: {total}")
+    print(f"Country lookup entries: {len(country_dict)}")
+    print(f"Input partitions: {records.getNumPartitions()}")
+
+    # Method 1: Broadcast
+    broadcast_stats, broadcast_time = run_mapping(
+        sc,
+        "E2.2 - Broadcast",
+        map_with_broadcast(records, country_bc)
+    )
+
+    # Method 2: RDD join
+    join_stats, join_time = run_mapping(
+        sc,
+        "E2.2 - RDD join",
+        map_with_join(records, countries)
+    )
+
+    # Compare both methods
+    print("\n--- COMPARISON ---")
+    print(f"Broadcast time: {broadcast_time:.3f} s")
+    print(f"RDD join time: {join_time:.3f} s")
+    print(
+        f"Equivalent results: "
+        f"{broadcast_stats == join_stats}"
+    )
+
+    if broadcast_time > 0:
+        print(
+            f"Runtime ratio: "
+            f"{join_time / broadcast_time:.2f}x"
+        )
+
 def main():
 
     parser = argparse.ArgumentParser()
@@ -103,6 +267,11 @@ def main():
     )
 
     parser.add_argument("--keep-ui", action="store_true")
+    parser.add_argument(
+    "--experiment",
+    choices=["aggregation", "country-mapping"],
+    default="aggregation"
+    )
 
     args = parser.parse_args()
 
@@ -112,7 +281,17 @@ def main():
     try:
 
         input_glob = f"data/gsod/{args.year}/*.csv"
+        if args.experiment == "country-mapping":
 
+            run_country_mapping(spark, input_glob)
+
+            if args.keep_ui:
+                print(f"\nSpark UI: {sc.uiWebUrl}")
+                input(
+                    "Press Enter after collecting screenshots..."
+                )
+
+            return        
         print("\nE2.1 - SHUFFLE COST COMPARISON")
         print(f"Dataset: {args.year}")
         print(f"Spark master: {sc.master}")
