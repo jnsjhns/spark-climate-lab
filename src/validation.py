@@ -1,7 +1,7 @@
 # src/validation.py
 from operator import add
 
-FIELDS = ["avgtemp_c", "maxtemp_c", "mintemp_c", "precip_mm", "wind_kmh", "gust_kmh"]
+FIELDS = ["avg_temp_c", "max_temp_c", "min_temp_c", "precip_mm", "wind_kmh", "gust_kmh"]
 FIELD_IDX = [7, 8, 9, 10, 11, 12]
 
 
@@ -67,10 +67,10 @@ def unmapped_codes(records):
 
 def build_validation_report(records, monthly, yearly_station, n_records,
                             counter_values, years_global, top_warming,
-                            top_cooling, top_stations, min_days):
+                            top_cooling, top_stations, min_days, period_label):
     mins, maxs, bad = field_statistics(records)
 
-    lines = ["TEMPERATURE VALIDATION (GSOD 2022-2024)",
+    lines = [f"TEMPERATURE VALIDATION (GSOD {period_label})",
              "", f"Records parsed: {n_records}", "",
              "Record counters (accumulators):"]
     lines += [f"  {k}: {v}" for k, v in counter_values.items()]
@@ -113,6 +113,99 @@ def build_validation_report(records, monthly, yearly_station, n_records,
     lines += ["", "Top 10 daily max temperature (C, station, country, date):"]
     lines += [f"  {r}" for r in top_stations]
 
-    lines += ["", "NOTE: slopes over three yearly values are a temperature",
-              "tendency for 2022-2024, not a climate trend."]
+    if len(years_global) > 1:
+        lines += ["", f"Temperature tendencies over {period_label} are not climate trends."]
+    else:
+        lines += ["", "A temperature trend requires at least two years of data."]
+    return lines
+
+def build_precipitation_validation(records, seasonal_results):
+
+    total = records.count()
+
+    # Missing precipitation measurements
+    missing = records.filter(
+        lambda r: r[10] is None
+    ).count()
+
+    # Reported precipitation measurements
+    valid = records.filter(
+        lambda r: r[10] is not None
+    )
+
+    valid_count = valid.count()
+
+    # Zero precipitation measurements
+    zero_count = valid.filter(
+        lambda r: r[10] == 0
+    ).count()
+
+    # Negative precipitation measurements
+    negative_count = valid.filter(
+        lambda r: r[10] < 0
+    ).count()
+
+    # Unusually high precipitation measurements
+    high_count = valid.filter(
+        lambda r: r[10] > 500
+    ).count()
+
+    coverage = valid_count / total * 100 if total else 0
+
+    lines = [
+        "PRECIPITATION VALIDATION",
+        "",
+        f"Total records: {total}",
+        f"Reported precipitation records: {valid_count}",
+        f"Missing precipitation records: {missing}",
+        f"Zero precipitation records: {zero_count}",
+        f"Negative precipitation records: {negative_count}",
+        f"Daily precipitation above 500 mm: {high_count}",
+        f"Precipitation coverage: {coverage:.2f}%"
+    ]
+
+    # Calculate precipitation coverage per country
+    country_coverage = (
+        records
+        .filter(lambda r: r[6] != "UNMAPPED")
+        .map(lambda r: (
+            r[6],
+            (1, int(r[10] is not None))
+        ))
+        .reduceByKey(lambda a, b: (
+            a[0] + b[0],
+            a[1] + b[1]
+        ))
+        .collect()
+    )
+
+    lines += ["", "Precipitation coverage per country:"]
+
+    for country, (total_days, reported_days) in sorted(country_coverage):
+
+        percentage = reported_days / total_days * 100
+
+        lines.append(
+            f"  {country}: {reported_days}/{total_days} "
+            f"station-days ({percentage:.2f}%)"
+        )
+
+    # Verify seasonal observation counts
+    expected_count = valid.filter(
+        lambda r: r[6] != "UNMAPPED"
+        and r[4] != "unknown"
+    ).count()
+
+    seasonal_count = seasonal_results.map(
+        lambda r: r[3]
+    ).sum()
+
+    lines += [
+        "",
+        "Seasonal observation count verification:",
+        f"Expected observations: {expected_count}",
+        f"Aggregated observations: {seasonal_count}",
+        f"Count verification passed: {expected_count == seasonal_count}"
+    ]
+
     return lines
