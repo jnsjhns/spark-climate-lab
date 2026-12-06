@@ -4,7 +4,7 @@ import os
 from pyspark.sql import SparkSession
 from pyspark import StorageLevel
 
-PARTITION_COUNT = int(os.environ.get("SPARK_PARTITIONS", "4"))
+PARTITION_COUNT = int(os.environ.get("SPARK_PARTITIONS", "200"))
 SPARK_LOCAL_DIR = os.environ.get("SPARK_LOCAL_DIR", "/var/tmp")
 DEFAULT_GLOB = "data/gsod/2022/*.csv"
 
@@ -39,7 +39,7 @@ def build_input_glob(years):
         raise ValueError("years must be 1, 2, or 3")
 
 def create_spark_session(cores=4):
-    master = f"local[{cores}]"
+    master = "local[*]" if cores == 0 else f"local[{cores}]"
     spark = (
         SparkSession.builder
         .appName("ClimateAnalysis")

@@ -1,26 +1,18 @@
 # src/temperature_analysis.py
 import os
 import argparse
+import time
 from operator import add
 
-from data_loader import create_spark_session, load_data
-from io_utils import save_csv, write_text
+from pyspark import StorageLevel
+
+from data_loader import create_spark_session, load_data, build_input_glob
+from io_utils import append_runtime, save_csv, wait_for_enter, write_text
 from validation import build_validation_report
 
 MIN_DAYS = 300
 MIN_STATIONS = 3
 SUBDIR = "temperature"
-
-
-def build_input_glob(years):
-    if years == 1:
-        return "data/gsod/2022/*.csv"
-    elif years == 2:
-        return "data/gsod/202[23]/*.csv"
-    elif years == 3:
-        return "data/gsod/202[234]/*.csv"
-    else:
-        raise ValueError("years must be 1, 2, or 3")
 
 
 def slope(points):
@@ -148,27 +140,35 @@ def top_max_temperature_stations(records, n=10):
 
 def save_results(sc, monthly, yearly_station, yearly_country, trend_station,
                  trend_country, top_warming, top_cooling, top_stations, warmest,
-                 run_tag):
+                 run_tag, period_label):
     ranked = lambda rows: [(i + 1,) + row for i, row in enumerate(rows)]
-    country_header = "rank,countryname,nyears,nstations,trendcperyear"
+    country_header = "rank,country_name,n_years,n_stations,trend_c_per_year"
 
-    save_csv(sc, monthly, "countryname,stationid,stationname,year,month,avgtempc,ndays",
-             "tempmonthly", subdir=SUBDIR, run_tag=run_tag)
-    save_csv(sc, yearly_station, "countryname,stationid,stationname,year,avgtempc,ndays",
-             "tempyearly_station", subdir=SUBDIR, run_tag=run_tag)
-    save_csv(sc, yearly_country, "countryname,year,avgtempc,nstationdays,nstations",
-             "tempyearly_country", subdir=SUBDIR, run_tag=run_tag)
-    save_csv(sc, trend_station, "countryname,stationid,stationname,nyears,trendcperyear",
-             "tempyearlytrend", subdir=SUBDIR, run_tag=run_tag)
-    save_csv(sc, trend_country, "countryname,nyears,nstations,trendcperyear",
-             "tempcountrytrend", subdir=SUBDIR, run_tag=run_tag)
-    save_csv(sc, ranked(top_warming), country_header, "topwarmingcountries", subdir=SUBDIR, run_tag=run_tag)
-    save_csv(sc, ranked(top_cooling), country_header, "topcoolingcountries", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, monthly,
+             "country_name,station_id,station_name,year,month,avg_temp_c,n_days",
+             "temp_monthly", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, yearly_station,
+             "country_name,station_id,station_name,year,avg_temp_c,n_days",
+             "temp_yearly_station", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, yearly_country,
+             "country_name,year,avg_temp_c,n_station_days,n_stations",
+             "temp_yearly_country", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, trend_station,
+             "country_name,station_id,station_name,n_years,trend_c_per_year",
+             "temp_yearly_trend", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, trend_country,
+             "country_name,n_years,n_stations,trend_c_per_year",
+             "temp_country_trend", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, ranked(top_warming), country_header, "top_warming_countries",
+             subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, ranked(top_cooling), country_header, "top_cooling_countries",
+             subdir=SUBDIR, run_tag=run_tag)
     save_csv(sc, [(i + 1, t[1], t[2], t[3], t[0]) for i, t in enumerate(top_stations)],
-             "rank,stationname,countryname,date,tempmaxc", "topmaxtempstations", subdir=SUBDIR, run_tag=run_tag)
+             "rank,station_name,country_name,date,temp_max_c",
+             "top_max_temp_stations", subdir=SUBDIR, run_tag=run_tag)
 
     lines = [
-        "TEMPERATURE ANALYSIS SUMMARY (GSOD 2022-2024)",
+        f"TEMPERATURE ANALYSIS SUMMARY (GSOD {period_label})",
         "",
         "Temperature",
         "  Warmest year:               {} ({:.3f} C, station-day weighted mean)".format(
@@ -202,15 +202,18 @@ def save_results(sc, monthly, yearly_station, yearly_country, trend_station,
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--cores", type=int, default=4, choices=[1, 2, 4])
+    parser.add_argument("--cores", type=int, default=4, choices=[0, 1, 2, 4])
     parser.add_argument("--years", default="3",
                         help="1, 2, 3, or 'dev' (= 1 year)")
     args = parser.parse_args()
 
     years = 1 if args.years == "dev" else int(args.years)
-    RUN_TAG = f"local{args.cores}_{years}y"
+    core_tag = "all" if args.cores == 0 else str(args.cores)
+    RUN_TAG = f"local{core_tag}_{years}y"
+    period_label = f"2022-{2021 + years}" if years > 1 else "2022"
     input_glob = build_input_glob(years)
 
+    run_started = time.perf_counter()
     spark = create_spark_session(cores=args.cores)
     sc = spark.sparkContext
     here = os.path.dirname(os.path.abspath(__file__))
@@ -223,12 +226,24 @@ if __name__ == "__main__":
         n_records = records.count()
         counter_values = {k: v.value for k, v in counters.items()}
 
-        monthly = monthly_temperature_per_station(records).cache()
-        yearly_station = yearly_temperature_per_station(records).cache()
-        stable_station = consistent_stations(yearly_station, years).cache()
-        yearly_country = yearly_temperature_per_country(stable_station).cache()
-        trend_station = temperature_trend_per_station(stable_station).cache()
-        trend_country = temperature_trend_per_country(yearly_country, years).cache()
+        monthly = monthly_temperature_per_station(records).persist(
+            StorageLevel.MEMORY_AND_DISK
+        )
+        yearly_station = yearly_temperature_per_station(records).persist(
+            StorageLevel.MEMORY_AND_DISK
+        )
+        stable_station = consistent_stations(yearly_station, years).persist(
+            StorageLevel.MEMORY_AND_DISK
+        )
+        yearly_country = yearly_temperature_per_country(stable_station).persist(
+            StorageLevel.MEMORY_AND_DISK
+        )
+        trend_station = temperature_trend_per_station(stable_station).persist(
+            StorageLevel.MEMORY_AND_DISK
+        )
+        trend_country = temperature_trend_per_country(
+            yearly_country, years
+        ).persist(StorageLevel.MEMORY_AND_DISK)
 
         top_warming = top_warming_countries(trend_country, years)
         top_cooling = top_cooling_countries(trend_country, years)
@@ -237,16 +252,25 @@ if __name__ == "__main__":
 
         save_results(sc, monthly, yearly_station, yearly_country, trend_station,
                      trend_country, top_warming, top_cooling, top_stations, warmest,
-                     run_tag=RUN_TAG)
+                     run_tag=RUN_TAG, period_label=period_label)
 
         report = build_validation_report(
             records, monthly, yearly_station, n_records, counter_values,
-            years_global, top_warming, top_cooling, top_stations, MIN_DAYS)
+            years_global, top_warming, top_cooling, top_stations, MIN_DAYS,
+            period_label)
         write_text("validation_temperature.txt", report, subdir=SUBDIR, run_tag=RUN_TAG)
         print("\n".join(report))
 
-        # Wait for user input to keep Spark UI available
-        input("Spark UI: http://localhost:4040/storage/ - press Enter to stop Spark")
+        runtime = time.perf_counter() - run_started
+        append_runtime("temperature", RUN_TAG, runtime)
+        print(
+            "\nAnalysis runtime (including Spark startup, excluding UI wait and shutdown): "
+            f"{runtime:.2f} seconds"
+        )
+
+        wait_for_enter(
+            "\nSpark UI: http://localhost:4040/storage/ - press Enter to stop Spark\n"
+        )
 
     finally:
         spark.stop()

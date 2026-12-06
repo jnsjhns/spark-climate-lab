@@ -2,6 +2,9 @@
 
 import os
 import argparse
+import time
+
+from pyspark import StorageLevel
 
 from data_loader import (
     create_spark_session,
@@ -9,12 +12,13 @@ from data_loader import (
     build_input_glob
 )
 
-from io_utils import save_csv, write_text
+from io_utils import append_runtime, save_csv, wait_for_enter, write_text
 from validation import build_precipitation_validation
 
 SUBDIR = "precipitation"
 MIN_REPORTED_DAYS = 300
 MIN_COVERAGE = 0.70
+MIN_STATIONS = 3
 
 
 def seasonal_precipitation_per_country(rdd):
@@ -118,20 +122,31 @@ def wettest_countries_filtered(rdd):
         )
     )
 
-    # Keep countries with sufficient reporting coverage
-    eligible = totals.filter(
-        lambda r: r[1][1] >= MIN_REPORTED_DAYS
-        and r[1][1] / r[1][2] >= MIN_COVERAGE
+    station_counts = (
+        known_countries
+        .filter(lambda r: r[10] is not None)
+        .map(lambda r: ((r[6], r[0]), 1))
+        .reduceByKey(lambda _left, _right: 1)
+        .map(lambda kv: (kv[0][0], 1))
+        .reduceByKey(lambda a, b: a + b)
+    )
+
+    # Keep countries with sufficient reporting coverage and station count
+    eligible = totals.join(station_counts).filter(
+        lambda r: r[1][0][1] >= MIN_REPORTED_DAYS
+        and r[1][0][1] / r[1][0][2] >= MIN_COVERAGE
+        and r[1][1] >= MIN_STATIONS
     )
 
     # Calculate average precipitation and coverage
     results = eligible.map(
         lambda r: (
             r[0],
-            r[1][0] / r[1][1],
-            r[1][1],
-            r[1][2],
-            r[1][1] / r[1][2] * 100
+            r[1][0][0] / r[1][0][1],
+            r[1][0][1],
+            r[1][0][2],
+            r[1][0][1] / r[1][0][2] * 100,
+            r[1][1]
         )
     )
 
@@ -146,7 +161,7 @@ if __name__ == "__main__":
 
     parser.add_argument(
         "--cores", type=int, default=2,
-        choices=[1, 2, 4]
+        choices=[0, 1, 2, 4]
     )
     parser.add_argument(
         "--years", type=int, default=1,
@@ -158,22 +173,21 @@ if __name__ == "__main__":
         choices=[2022, 2023, 2024]
     )
 
-    parser.add_argument(
-        "--keep-ui", action="store_true"
-    )
-
     args = parser.parse_args()
 
     # Select a specific year or multiple years
+    core_tag = "all" if args.cores == 0 else str(args.cores)
+    core_label = "all (local[*])" if args.cores == 0 else str(args.cores)
     if args.year is not None:
-        RUN_TAG = f"local{args.cores}_{args.year}"
+        RUN_TAG = f"local{core_tag}_{args.year}"
         input_glob = f"data/gsod/{args.year}/*.csv"
         number_of_years = 1
     else:
-        RUN_TAG = f"local{args.cores}_{args.years}y"
+        RUN_TAG = f"local{core_tag}_{args.years}y"
         input_glob = build_input_glob(args.years)
         number_of_years = args.years
 
+    run_started = time.perf_counter()
     spark = create_spark_session(cores=args.cores)
     sc = spark.sparkContext
 
@@ -186,7 +200,7 @@ if __name__ == "__main__":
         rdd, counters = load_data(spark, input_glob)
 
         print("\nRun configuration:")
-        print("CPU cores:", args.cores)
+        print("CPU cores:", core_label)
         print("Number of years:", number_of_years)
         print("Input dataset:", input_glob)
         print("Total valid records:", rdd.count())
@@ -195,7 +209,7 @@ if __name__ == "__main__":
         # Seasonal precipitation analysis
         seasonal_results = (
             seasonal_precipitation_per_country(rdd)
-            .cache()
+            .persist(StorageLevel.MEMORY_AND_DISK)
         )
 
         print("\nSeasonal precipitation samples:")
@@ -248,7 +262,7 @@ if __name__ == "__main__":
         save_csv(
             sc,
             filtered_rows,
-            "rank,country_name,avg_daily_precip_mm,n_days,total_days,coverage_percent",
+            "rank,country_name,avg_daily_precip_mm,n_days,total_days,coverage_percent,n_stations",
             "wettest_countries_filtered",
             subdir=SUBDIR,
             run_tag=RUN_TAG
@@ -259,44 +273,48 @@ if __name__ == "__main__":
             "PRECIPITATION ANALYSIS SUMMARY",
             f"Number of years: {number_of_years}",
             f"Input dataset: {input_glob}",
-            f"CPU cores: {args.cores}",
+            f"CPU cores: {core_label}",
             ""
         ]
-
-        if ranking:
-            country, average, count = ranking[0]
-
-            print("\nWettest country:", country)
-
-            summary.extend([
-                f"Wettest country: {country}",
-                f"Average daily precipitation: {average:.3f} mm",
-                f"Reported station-days: {count}"
-            ])
-        else:
-            summary.append("No valid precipitation data.")
 
         summary.extend([
             "",
             "COVERAGE-FILTERED RANKING",
             f"Minimum reported station-days: {MIN_REPORTED_DAYS}",
-            f"Minimum reporting coverage: {MIN_COVERAGE * 100:.0f}%"
+            f"Minimum reporting coverage: {MIN_COVERAGE * 100:.0f}%",
+            f"Minimum distinct stations: {MIN_STATIONS}"
         ])
 
         if filtered_ranking:
-            country, average, reported, total, coverage = filtered_ranking[0]
+            country, average, reported, total, coverage, stations = filtered_ranking[0]
+
+            print("\nWettest eligible country:", country)
 
             summary.extend([
                 f"Wettest eligible country: {country}",
                 f"Average daily precipitation: {average:.3f} mm",
                 f"Reported station-days: {reported}",
                 f"Total station-days: {total}",
-                f"Reporting coverage: {coverage:.2f}%"
+                f"Reporting coverage: {coverage:.2f}%",
+                f"Distinct stations: {stations}"
             ])
         else:
             summary.append(
-                "No countries meet the coverage requirements."
+                "No countries meet the coverage and station-count requirements."
             )
+
+        if ranking:
+            country, average, count = ranking[0]
+            print("\nUnfiltered wettest country:", country)
+            summary.extend([
+                "",
+                "UNFILTERED COMPARISON",
+                f"Wettest country: {country}",
+                f"Average daily precipitation: {average:.3f} mm",
+                f"Reported station-days: {count}"
+            ])
+        else:
+            summary.append("No valid precipitation data for the unfiltered ranking.")
 
         summary.extend([
             "",
@@ -332,12 +350,17 @@ if __name__ == "__main__":
 
         print("\nPrecipitation outputs saved successfully.")
 
-        # Keep Spark UI open when requested
-        if args.keep_ui:
-            input(
-                "\nSpark UI: http://localhost:4040"
-                "\nPress Enter to stop Spark..."
-            )
+        runtime = time.perf_counter() - run_started
+        append_runtime("precipitation", RUN_TAG, runtime)
+        print(
+            "\nAnalysis runtime (including Spark startup, excluding UI wait and shutdown): "
+            f"{runtime:.2f} seconds"
+        )
+
+        wait_for_enter(
+            "\nSpark UI: http://localhost:4040"
+            "\nPress Enter to stop Spark..."
+        )
 
     finally:
         spark.stop()

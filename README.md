@@ -28,8 +28,7 @@ spark-climate-lab/
 │   ├── precipitation_analysis.py  # Precipitation analysis
 │   ├── io_utils.py                # CSV and text output helpers
 │   ├── validation.py              # Data and result validation
-│   ├── extremes_analysis.py       # Optional analysis
-│   └── make_summary.py            # Combined summary (pending)
+│   └── make_summary.py            # Combines analysis summaries and validation reports
 ├── data/                          # Local input data
 │   ├── country-list.txt
 │   └── gsod/
@@ -145,11 +144,11 @@ The project was developed and tested on two machines using Ubuntu on WSL2.
 | Item | Temperature analysis | Precipitation analysis |
 |---|---|---|
 | CPU cores visible to WSL2 | 8 | 8 |
-| RAM available to WSL2 | 10 GiB | 3.7 GiB |
+| WSL2 RAM limit / available | 11 GB | 3.7 GiB |
 | Swap | 8 GiB | 1 GiB |
 | Spark driver memory | 6 GB | 1 GB |
 | Spark local cores | 4 | 2 or 4 |
-| Partitions | 200 | 100 or 300 |
+| Partitions for E1 runs | 200 | 200 |
 | OS | Ubuntu on WSL2 | Ubuntu on WSL2 |
 
 Spark configuration can be adjusted depending on the available hardware.
@@ -160,10 +159,11 @@ Spark configuration can be adjusted depending on the available hardware.
 - `SPARK_LOCAL_DIR` can be used to change the temporary storage directory.
 - The default temporary storage directory is `/var/tmp`.
 
-For example:
+Use the same partition count for all E1 runs so the results are comparable.
+The default is 200; it can be overridden for later performance experiments.
 
 ```bash
-export SPARK_PARTITIONS=300
+export SPARK_PARTITIONS=200
 export SPARK_LOCAL_DIR=/var/tmp
 ```
 
@@ -181,11 +181,16 @@ The temperature analysis includes:
 Run the temperature analysis from the project root:
 
 ```bash
+export SPARK_PARTITIONS=200
+
 spark-submit --driver-memory 6g \
     src/temperature_analysis.py --cores 4 --years 3
 ```
 
 Adjust the driver memory according to the available RAM.
+Use `--cores 0` to run with all cores visible to WSL2 (`local[*]`).
+After the results are written, the temperature analysis keeps Spark running
+until you press Enter in the terminal.
 
 Temperature results are written to:
 
@@ -197,14 +202,14 @@ Example output files:
 
 ```text
 output/temperature/local4_3y/
-├── tempmonthly.csv
-├── tempyearly_station.csv
-├── tempyearly_country.csv
-├── tempyearlytrend.csv
-├── tempcountrytrend.csv
-├── topwarmingcountries.csv
-├── topcoolingcountries.csv
-├── topmaxtempstations.csv
+├── temp_monthly.csv
+├── temp_yearly_station.csv
+├── temp_yearly_country.csv
+├── temp_yearly_trend.csv
+├── temp_country_trend.csv
+├── top_warming_countries.csv
+├── top_cooling_countries.csv
+├── top_max_temp_stations.csv
 ├── summary_temperature.txt
 └── validation_temperature.txt
 ```
@@ -250,6 +255,7 @@ To reduce this problem, an additional ranking is calculated using:
 
 - At least 300 reported station-days.
 - At least 70% precipitation reporting coverage.
+- At least 3 distinct stations with reported precipitation per country.
 
 Reporting coverage is calculated as:
 
@@ -258,7 +264,8 @@ Coverage (%) = Reported station-days / Total station-days × 100
 ```
 
 These thresholds are additional validation criteria selected for this
-project. They do not guarantee complete geographical coverage.
+project. Station counts include only stations with valid precipitation
+reports. They do not guarantee complete geographical coverage.
 
 Both the original and coverage-filtered rankings are saved.
 
@@ -267,7 +274,7 @@ Both the original and coverage-filtered rankings are saved.
 Run a single year:
 
 ```bash
-export SPARK_PARTITIONS=100
+export SPARK_PARTITIONS=200
 
 spark-submit --driver-memory 1g \
     src/precipitation_analysis.py --cores 2 --year 2022
@@ -276,6 +283,8 @@ spark-submit --driver-memory 1g \
 Run the 2023 dataset:
 
 ```bash
+export SPARK_PARTITIONS=200
+
 spark-submit --driver-memory 1g \
     src/precipitation_analysis.py --cores 2 --year 2023
 ```
@@ -283,6 +292,8 @@ spark-submit --driver-memory 1g \
 Run the 2024 dataset:
 
 ```bash
+export SPARK_PARTITIONS=200
+
 spark-submit --driver-memory 1g \
     src/precipitation_analysis.py --cores 2 --year 2024
 ```
@@ -290,28 +301,27 @@ spark-submit --driver-memory 1g \
 Run all three years:
 
 ```bash
-export SPARK_PARTITIONS=300
+export SPARK_PARTITIONS=200
 
 spark-submit --driver-memory 1g \
-    src/precipitation_analysis.py --cores 4 --years 3 --keep-ui
+    src/precipitation_analysis.py --cores 4 --years 3
 ```
 
 ### Command-line options
 
 | Option | Description |
 |---|---|
-| `--cores` | Number of local Spark cores: 1, 2 or 4 |
+| `--cores` | Number of local Spark cores: 1, 2 or 4; use 0 for all (`local[*]`) |
 | `--years 1` | Process 2022 |
 | `--years 2` | Process 2022–2023 |
 | `--years 3` | Process 2022–2024 |
 | `--year` | Process a specific year: 2022, 2023 or 2024 |
-| `--keep-ui` | Keep Spark running after the analysis |
 
 The precipitation analysis defaults to 2 cores and one year.
 
 If `--year` is provided, it takes priority over `--years`.
 
-The `--year` and `--keep-ui` options above refer to the precipitation script.
+The `--year` option above refers to the precipitation script.
 
 ### Precipitation output files
 
@@ -323,6 +333,7 @@ Examples:
 - `local2_2023`: 2023 dataset using 2 cores.
 - `local2_2024`: 2024 dataset using 2 cores.
 - `local4_3y`: combined dataset using 4 cores.
+- `local_all_3y`: combined dataset using all cores visible to WSL2.
 
 The combined execution produces:
 
@@ -342,7 +353,12 @@ country_name,season,avg_daily_precip_mm,n_days
 ```
 
 The coverage-filtered ranking also includes the total number of
-station-days and the reporting coverage percentage.
+station-days, reporting coverage percentage and distinct station count.
+The CSV columns are:
+
+```text
+rank,country_name,avg_daily_precip_mm,n_days,total_days,coverage_percent,n_stations
+```
 
 ## Precipitation validation
 
@@ -389,7 +405,9 @@ The original wettest-country ranking identified South Sudan with an
 average daily precipitation of 22.691 mm. However, this result was
 based on only 3 reported station-days.
 
-After applying the coverage requirements, Micronesia ranked first.
+Before the distinct-station requirement was added, Micronesia ranked first
+in the coverage-filtered results. Rerun the analysis to refresh this ranking
+with the current station-count filter.
 
 | Metric | South Sudan | Micronesia |
 |---|---:|---:|
@@ -403,8 +421,12 @@ interpreted as a definitive geographical ranking of rainfall.
 
 ## Spark UI
 
-Use the `--keep-ui` option when running the precipitation analysis
-to inspect Spark execution after the results have been generated.
+Both analyses keep Spark running after results are generated; press Enter in
+the terminal to stop Spark.
+Before waiting for Enter, each script prints the analysis runtime, including
+Spark startup and excluding Spark shutdown and the time spent inspecting the
+Spark UI. Every completed run is also appended to `output/runtime.csv` with
+its timestamp, analysis name, run tag, and runtime in seconds.
 
 Open:
 
@@ -444,6 +466,9 @@ the machine with 3.7 GiB of RAM available to WSL2.
 | Cached partitions | 300/300 |
 | Cached RDD disk usage | 0 B |
 
+This historical run used 300 partitions. Use 200 partitions for the E1
+comparison runs as described above.
+
 The execution time is estimated from the Spark UI and application
 timestamps.
 
@@ -464,6 +489,16 @@ The results will be documented after completing the experiments.
 
 ## Combined summary
 
-The combined temperature and precipitation summary will be generated
-using `make_summary.py` after both analysis modules have been integrated.
-This part is currently pending.
+After both analyses have completed for the same run tag, combine their
+summaries and validation reports with:
+
+```bash
+python src/make_summary.py --cores 4 --years 3
+```
+
+The combined report is written to
+`output/summary_local4_3y.txt`. For all WSL2-visible cores, use
+`--cores 0`; the corresponding run tag is `local_all_3y`.
+
+The `--years` value must match the runs being combined. For example, run
+both analyses with `--years 1` before creating a one-year combined summary.

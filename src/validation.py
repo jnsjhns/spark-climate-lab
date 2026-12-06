@@ -1,7 +1,7 @@
 # src/validation.py
 from operator import add
 
-FIELDS = ["avgtemp_c", "maxtemp_c", "mintemp_c", "precip_mm", "wind_kmh", "gust_kmh"]
+FIELDS = ["avg_temp_c", "max_temp_c", "min_temp_c", "precip_mm", "wind_kmh", "gust_kmh"]
 FIELD_IDX = [7, 8, 9, 10, 11, 12]
 
 
@@ -67,10 +67,10 @@ def unmapped_codes(records):
 
 def build_validation_report(records, monthly, yearly_station, n_records,
                             counter_values, years_global, top_warming,
-                            top_cooling, top_stations, min_days):
+                            top_cooling, top_stations, min_days, period_label):
     mins, maxs, bad = field_statistics(records)
 
-    lines = ["TEMPERATURE VALIDATION (GSOD 2022-2024)",
+    lines = [f"TEMPERATURE VALIDATION (GSOD {period_label})",
              "", f"Records parsed: {n_records}", "",
              "Record counters (accumulators):"]
     lines += [f"  {k}: {v}" for k, v in counter_values.items()]
@@ -113,8 +113,10 @@ def build_validation_report(records, monthly, yearly_station, n_records,
     lines += ["", "Top 10 daily max temperature (C, station, country, date):"]
     lines += [f"  {r}" for r in top_stations]
 
-    lines += ["", "NOTE: slopes over three yearly values are a temperature",
-              "tendency for 2022-2024, not a climate trend."]
+    if len(years_global) > 1:
+        lines += ["", f"Temperature tendencies over {period_label} are not climate trends."]
+    else:
+        lines += ["", "A temperature trend requires at least two years of data."]
     return lines
 
 def build_precipitation_validation(records, seasonal_results):
