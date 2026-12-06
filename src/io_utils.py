@@ -45,22 +45,47 @@ def write_text(name, lines, subdir="", run_tag=""):
         fh.write("\n".join(lines) + "\n")
 
 
-def append_runtime(analysis, run_tag, runtime_seconds):
+def append_runtime(analysis, run_tag, runtime_seconds, cache_mode):
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     path = os.path.join(OUTPUT_DIR, "runtime.csv")
     write_header = not os.path.exists(path) or os.path.getsize(path) == 0
+    columns = [
+        "timestamp", "analysis", "run_tag", "runtime_seconds", "cache_mode"
+    ]
+
+    if not write_header:
+        with open(path, newline="", encoding="utf-8") as runtime_file:
+            rows = list(csv.reader(runtime_file))
+
+        old_columns = columns[:-1]
+        if rows[0] == old_columns:
+            migrated_path = path + ".tmp"
+            with open(
+                migrated_path, "w", newline="", encoding="utf-8"
+            ) as runtime_file:
+                writer = csv.writer(runtime_file)
+                writer.writerow(columns)
+                for row in rows[1:]:
+                    if len(row) != len(old_columns):
+                        raise ValueError(
+                            f"Invalid runtime row in {path}: expected "
+                            f"{len(old_columns)} columns, got {len(row)}"
+                        )
+                    writer.writerow(row + ["MEMORY_AND_DISK"])
+            os.replace(migrated_path, path)
+        elif rows[0] != columns:
+            raise ValueError(f"Unexpected runtime CSV header in {path}: {rows[0]}")
 
     with open(path, "a", newline="", encoding="utf-8") as runtime_file:
         writer = csv.writer(runtime_file)
         if write_header:
-            writer.writerow(
-                ["timestamp", "analysis", "run_tag", "runtime_seconds"]
-            )
+            writer.writerow(columns)
         writer.writerow([
             datetime.now().astimezone().isoformat(timespec="seconds"),
             analysis,
             run_tag,
             f"{runtime_seconds:.2f}",
+            cache_mode,
         ])
 
 

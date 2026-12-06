@@ -134,8 +134,18 @@ The data loader performs the following operations:
 Accumulator values are used as diagnostic information. They may be affected
 by task retries or recomputation.
 
-The cleaned RDD is persisted using `StorageLevel.MEMORY_AND_DISK`
-because it is reused by several analysis and validation operations.
+The cleaned and reused analysis RDDs use `StorageLevel.MEMORY_AND_DISK`
+by default. Set `NO_CACHE=1` to disable persistence for every RDD in an
+analysis and compare the Storage tab:
+
+```bash
+NO_CACHE=1 spark-submit --driver-memory 6g \
+    src/temperature_analysis.py --cores 4 --years 1
+```
+
+For a fair comparison, keep the input years, core count, and partition count
+the same between cached and uncached runs. Uncached runs may recompute
+transformations for later actions.
 
 ## Hardware and Spark configuration
 
@@ -203,6 +213,7 @@ Example output files:
 ```text
 output/temperature/local4_3y/
 ├── temp_monthly.csv
+├── temp_monthly_country.csv
 ├── temp_yearly_station.csv
 ├── temp_yearly_country.csv
 ├── temp_yearly_trend.csv
@@ -213,6 +224,9 @@ output/temperature/local4_3y/
 ├── summary_temperature.txt
 └── validation_temperature.txt
 ```
+
+The country-month means are weighted by valid station-days, using sums and
+counts rather than averaging station averages.
 
 ## Precipitation analysis
 
@@ -426,7 +440,7 @@ the terminal to stop Spark.
 Before waiting for Enter, each script prints the analysis runtime, including
 Spark startup and excluding Spark shutdown and the time spent inspecting the
 Spark UI. Every completed run is also appended to `output/runtime.csv` with
-its timestamp, analysis name, run tag, and runtime in seconds.
+its timestamp, analysis name, run tag, runtime in seconds, and cache mode.
 
 Open:
 

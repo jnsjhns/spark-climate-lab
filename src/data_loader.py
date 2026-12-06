@@ -6,6 +6,8 @@ from pyspark import StorageLevel
 
 PARTITION_COUNT = int(os.environ.get("SPARK_PARTITIONS", "200"))
 SPARK_LOCAL_DIR = os.environ.get("SPARK_LOCAL_DIR", "/var/tmp")
+NO_CACHE = os.environ.get("NO_CACHE") == "1"
+PERSISTENCE_MODE = "NO_CACHE" if NO_CACHE else "MEMORY_AND_DISK"
 DEFAULT_GLOB = "data/gsod/2022/*.csv"
 
 COUNTER_NAMES = [
@@ -50,6 +52,12 @@ def create_spark_session(cores=4):
     )
     spark.sparkContext.setLogLevel("ERROR")
     return spark
+
+
+def persist_if_enabled(rdd):
+    if NO_CACHE:
+        return rdd
+    return rdd.persist(StorageLevel.MEMORY_AND_DISK)
 
 
 def num(x, missing, convert, counters, counter_name):
@@ -154,8 +162,8 @@ def load_data(spark, input_glob=DEFAULT_GLOB):
 
     rdd = (sc.textFile(input_glob).coalesce(PARTITION_COUNT)
            .map(lambda line: parse(line, country_bc.value, counters))
-           .filter(lambda row: row is not None)
-           .persist(StorageLevel.MEMORY_AND_DISK))
+           .filter(lambda row: row is not None))
+    rdd = persist_if_enabled(rdd)
 
     return rdd, counters
 

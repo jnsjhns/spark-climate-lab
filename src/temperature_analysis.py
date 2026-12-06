@@ -4,9 +4,13 @@ import argparse
 import time
 from operator import add
 
-from pyspark import StorageLevel
-
-from data_loader import create_spark_session, load_data, build_input_glob
+from data_loader import (
+    PERSISTENCE_MODE,
+    build_input_glob,
+    create_spark_session,
+    load_data,
+    persist_if_enabled,
+)
 from io_utils import append_runtime, save_csv, wait_for_enter, write_text
 from validation import build_validation_report
 
@@ -38,6 +42,26 @@ def monthly_temperature_per_station(records):
         .reduceByKey(lambda a, b: (a[0] + b[0], a[1] + b[1]))
         .map(lambda kv: (kv[0][0], kv[0][1], kv[0][2], kv[0][3], kv[0][4],
                          kv[1][0] / kv[1][1], kv[1][1]))
+    )
+
+
+def monthly_temperature_per_country(monthly_station):
+    return (
+        monthly_station
+        .map(lambda r: ((r[0], r[3], r[4]), (r[5] * r[6], r[6], 1)))
+        .reduceByKey(lambda a, b: (
+            a[0] + b[0],
+            a[1] + b[1],
+            a[2] + b[2]
+        ))
+        .map(lambda kv: (
+            kv[0][0],
+            kv[0][1],
+            kv[0][2],
+            kv[1][0] / kv[1][1],
+            kv[1][1],
+            kv[1][2]
+        ))
     )
 
 
@@ -130,23 +154,38 @@ def warmest_year(yearly_country):
 
 
 def top_max_temperature_stations(records, n=10):
-    return (
+    def hottest_record(a, b):
+        if a[0] != b[0]:
+            return a if a[0] > b[0] else b
+        return a if a[1] <= b[1] else b
+
+    station_maxima = (
         records
         .filter(lambda r: r[8] is not None)
-        .map(lambda r: (r[8], r[5], r[6], r[1]))
-        .takeOrdered(n, key=lambda t: -t[0])
+        .map(lambda r: (r[0], (r[8], r[1], r[5], r[6])))
+        .reduceByKey(hottest_record)
+    )
+    return (
+        station_maxima
+        .map(lambda kv: (
+            kv[1][0], kv[1][2], kv[1][3], kv[1][1]
+        ))
+        .takeOrdered(n, key=lambda t: (-t[0], t[1], t[2], t[3]))
     )
 
 
-def save_results(sc, monthly, yearly_station, yearly_country, trend_station,
-                 trend_country, top_warming, top_cooling, top_stations, warmest,
-                 run_tag, period_label):
+def save_results(sc, monthly, monthly_country, yearly_station, yearly_country,
+                 trend_station, trend_country, top_warming, top_cooling,
+                 top_stations, warmest, run_tag, period_label):
     ranked = lambda rows: [(i + 1,) + row for i, row in enumerate(rows)]
     country_header = "rank,country_name,n_years,n_stations,trend_c_per_year"
 
     save_csv(sc, monthly,
              "country_name,station_id,station_name,year,month,avg_temp_c,n_days",
              "temp_monthly", subdir=SUBDIR, run_tag=run_tag)
+    save_csv(sc, monthly_country,
+             "country_name,year,month,avg_temp_c,n_station_days,n_stations",
+             "temp_monthly_country", subdir=SUBDIR, run_tag=run_tag)
     save_csv(sc, yearly_station,
              "country_name,station_id,station_name,year,avg_temp_c,n_days",
              "temp_yearly_station", subdir=SUBDIR, run_tag=run_tag)
@@ -216,6 +255,7 @@ if __name__ == "__main__":
     run_started = time.perf_counter()
     spark = create_spark_session(cores=args.cores)
     sc = spark.sparkContext
+    print(f"Persistence mode: {PERSISTENCE_MODE}")
     here = os.path.dirname(os.path.abspath(__file__))
     for module in ("io_utils.py", "validation.py"):
         sc.addPyFile(os.path.join(here, module))
@@ -226,33 +266,32 @@ if __name__ == "__main__":
         n_records = records.count()
         counter_values = {k: v.value for k, v in counters.items()}
 
-        monthly = monthly_temperature_per_station(records).persist(
-            StorageLevel.MEMORY_AND_DISK
+        monthly = persist_if_enabled(monthly_temperature_per_station(records))
+        monthly_country = monthly_temperature_per_country(monthly)
+        yearly_station = persist_if_enabled(yearly_temperature_per_station(records))
+        stable_station = persist_if_enabled(
+            consistent_stations(yearly_station, years)
         )
-        yearly_station = yearly_temperature_per_station(records).persist(
-            StorageLevel.MEMORY_AND_DISK
+        yearly_country = persist_if_enabled(
+            yearly_temperature_per_country(stable_station)
         )
-        stable_station = consistent_stations(yearly_station, years).persist(
-            StorageLevel.MEMORY_AND_DISK
+        trend_station = persist_if_enabled(
+            temperature_trend_per_station(stable_station)
         )
-        yearly_country = yearly_temperature_per_country(stable_station).persist(
-            StorageLevel.MEMORY_AND_DISK
+        trend_country = persist_if_enabled(
+            temperature_trend_per_country(yearly_country, years)
         )
-        trend_station = temperature_trend_per_station(stable_station).persist(
-            StorageLevel.MEMORY_AND_DISK
-        )
-        trend_country = temperature_trend_per_country(
-            yearly_country, years
-        ).persist(StorageLevel.MEMORY_AND_DISK)
 
         top_warming = top_warming_countries(trend_country, years)
         top_cooling = top_cooling_countries(trend_country, years)
         years_global, warmest = warmest_year(yearly_country)
         top_stations = top_max_temperature_stations(records)
 
-        save_results(sc, monthly, yearly_station, yearly_country, trend_station,
-                     trend_country, top_warming, top_cooling, top_stations, warmest,
-                     run_tag=RUN_TAG, period_label=period_label)
+        save_results(
+            sc, monthly, monthly_country, yearly_station, yearly_country,
+            trend_station, trend_country, top_warming, top_cooling,
+            top_stations, warmest, run_tag=RUN_TAG, period_label=period_label
+        )
 
         report = build_validation_report(
             records, monthly, yearly_station, n_records, counter_values,
@@ -262,7 +301,7 @@ if __name__ == "__main__":
         print("\n".join(report))
 
         runtime = time.perf_counter() - run_started
-        append_runtime("temperature", RUN_TAG, runtime)
+        append_runtime("temperature", RUN_TAG, runtime, PERSISTENCE_MODE)
         print(
             "\nAnalysis runtime (including Spark startup, excluding UI wait and shutdown): "
             f"{runtime:.2f} seconds"

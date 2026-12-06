@@ -4,12 +4,12 @@ import os
 import argparse
 import time
 
-from pyspark import StorageLevel
-
 from data_loader import (
+    PERSISTENCE_MODE,
     create_spark_session,
     load_data,
-    build_input_glob
+    build_input_glob,
+    persist_if_enabled,
 )
 
 from io_utils import append_runtime, save_csv, wait_for_enter, write_text
@@ -190,6 +190,7 @@ if __name__ == "__main__":
     run_started = time.perf_counter()
     spark = create_spark_session(cores=args.cores)
     sc = spark.sparkContext
+    print(f"Persistence mode: {PERSISTENCE_MODE}")
 
     here = os.path.dirname(os.path.abspath(__file__))
 
@@ -208,8 +209,7 @@ if __name__ == "__main__":
 
         # Seasonal precipitation analysis
         seasonal_results = (
-            seasonal_precipitation_per_country(rdd)
-            .persist(StorageLevel.MEMORY_AND_DISK)
+            persist_if_enabled(seasonal_precipitation_per_country(rdd))
         )
 
         print("\nSeasonal precipitation samples:")
@@ -351,7 +351,7 @@ if __name__ == "__main__":
         print("\nPrecipitation outputs saved successfully.")
 
         runtime = time.perf_counter() - run_started
-        append_runtime("precipitation", RUN_TAG, runtime)
+        append_runtime("precipitation", RUN_TAG, runtime, PERSISTENCE_MODE)
         print(
             "\nAnalysis runtime (including Spark startup, excluding UI wait and shutdown): "
             f"{runtime:.2f} seconds"
