@@ -130,7 +130,20 @@ Detailed validation results and interpretation are reserved for the lab report. 
 
 Use the temperature analysis with a fixed partition count, driver memory and cache configuration. Run one year with 1, 2 and 4 cores, then 1, 2 and 3 years with all available cores (`--cores 0`). Record runtime, task counts and shuffle read/write from the Spark UI.
 
-Results: pending measurement confirmation.
+| Cores | Years | Run tag | Runtime (s) |
+|---:|---:|---|---:|
+| 1 | 1 | `local1_1y` | 492.36 |
+| 2 | 1 | `local2_1y` | 302.71 |
+| 4 | 1 | `local4_1y` | 217.53 |
+| All (`local[*]`) | 1 | `localall_1y` | 192.84 |
+| All (`local[*]`) | 2 | `localall_2y` | 228.33 |
+| All (`local[*]`) | 3 | `localall_3y` | 262.99 |
+
+These are single-run wall-clock measurements including Spark startup and
+excluding Spark shutdown and UI inspection time. All are recorded as
+`MEMORY_AND_DISK`; verify that `SPARK_PARTITIONS=200` was used for every run.
+Task counts and shuffle read/write still need to be added from the Spark UI
+screenshots.
 
 ### E2 — Shuffle cost
 
@@ -154,7 +167,17 @@ NO_CACHE=0 spark-submit --driver-memory 6g src/temperature_analysis.py --cores 4
 NO_CACHE=1 spark-submit --driver-memory 6g src/temperature_analysis.py --cores 4 --years 1
 ```
 
-Keep all other settings unchanged. Save the results and screenshots before rerunning, as output paths may be reused. Results: pending measurement confirmation.
+Keep all other settings unchanged. Save the results and screenshots before
+rerunning, as output paths may be reused.
+
+| Cache mode | Runtime (s) |
+|---|---:|
+| `MEMORY_AND_DISK` | 217.53 |
+| `NO_CACHE` | 283.98 |
+
+In these single runs, `MEMORY_AND_DISK` completed 66.45 seconds sooner.
+Confirm the Storage-tab evidence in the screenshots: persisted RDDs should
+appear with caching enabled and none should be persisted with `NO_CACHE=1`.
 
 ## Spark UI and outputs
 
