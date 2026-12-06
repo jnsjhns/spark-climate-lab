@@ -62,6 +62,9 @@ def persist_if_enabled(rdd):
 
 def num(x, missing, convert, counters, counter_name):
     # Check the missing-value code FIRST, then convert the unit
+    if x.strip() == "":
+        counters[counter_name].add(1)
+        return None
     v = float(x)
     if v == missing:
         counters[counter_name].add(1)
@@ -88,6 +91,10 @@ def f_to_c(v):
 
 
 def parse_precipitation(value, attribute, counters):
+    if value.strip() == "":
+        counters["missing_precip"].add(1)
+        return None
+
     # Convert the precipitation value to a number
     precip = float(value)
     attribute = attribute.strip().upper()
