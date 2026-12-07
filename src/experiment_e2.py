@@ -21,6 +21,7 @@ from data_loader import (
 
 # Calculate sum and count for groupByKey
 def sum_count(values):
+    """Return the sum and number of values grouped under one key."""
     total = 0.0
     count = 0
 
@@ -33,6 +34,10 @@ def sum_count(values):
 
 # Method 1: groupByKey
 def aggregate_group_by_key(rdd):
+    """Average each country-season group using `groupByKey`.
+
+    Returns average precipitation and observation count for each key.
+    """
     return (
         rdd
         .groupByKey(PARTITION_COUNT)
@@ -43,6 +48,10 @@ def aggregate_group_by_key(rdd):
 
 # Method 2: reduceByKey
 def aggregate_reduce_by_key(rdd):
+    """Average each country-season group using map-side `reduceByKey` combining.
+
+    Each key is reduced to a sum and count before calculating its average.
+    """
     return (
         rdd
         .mapValues(lambda v: (v, 1))
@@ -56,6 +65,7 @@ def aggregate_reduce_by_key(rdd):
 
 # Execute an aggregation and measure its runtime
 def run_experiment(sc, name, method, records):
+    """Time one aggregation action and collect its country-season results."""
     sc.setJobGroup(name, name)
 
     start = time.perf_counter()
@@ -73,6 +83,7 @@ def run_experiment(sc, name, method, records):
 
 # Verify that both methods produce equivalent results
 def compare_results(group_results, reduce_results):
+    """Check that two result maps have matching keys, counts, and averages."""
 
     if group_results.keys() != reduce_results.keys():
         return False
@@ -96,6 +107,7 @@ def compare_results(group_results, reduce_results):
 
 # Map country codes using a broadcast dictionary
 def map_with_broadcast(records, country_bc):
+    """Replace each record's country field using a broadcast FIPS lookup."""
     return records.map(
         lambda r: (
             r[:6]
@@ -107,6 +119,10 @@ def map_with_broadcast(records, country_bc):
 
 # Map country codes using an RDD join
 def map_with_join(records, countries):
+    """Replace country fields through a left outer join with the lookup RDD.
+
+    A left outer join keeps records whose FIPS code has no country mapping.
+    """
     return (
         records
         .map(lambda r: (r[19], r))
@@ -123,6 +139,7 @@ def map_with_join(records, countries):
 
 # Generate a checksum to compare mapped records
 def record_checksum(record):
+    """Return an integer SHA-256 checksum for one parsed record."""
     value = repr(record).encode("utf-8")
     return int.from_bytes(
         hashlib.sha256(value).digest(), "big"
@@ -131,6 +148,7 @@ def record_checksum(record):
 
 # Count records and calculate a checksum
 def mapping_stats(records):
+    """Count records and unmapped rows, then sum checksums for comparison."""
     return (
         records
         .map(
@@ -153,6 +171,7 @@ def mapping_stats(records):
 
 # Execute a country-mapping method
 def run_mapping(sc, name, mapped_records):
+    """Measure a mapping method and report its record and unmapped counts."""
     sc.setJobGroup(name, name)
 
     start = time.perf_counter()
@@ -170,6 +189,7 @@ def run_mapping(sc, name, mapped_records):
 
 
 def run_country_mapping(spark, input_glob):
+    """Compare broadcast and RDD-join country mapping on shared cached inputs."""
     sc = spark.sparkContext
     sc.addPyFile("src/data_loader.py")
 
@@ -253,6 +273,7 @@ def run_country_mapping(spark, input_glob):
         )
 
 def main():
+    """Run the selected E2 aggregation or country-mapping experiment."""
 
     parser = argparse.ArgumentParser()
 

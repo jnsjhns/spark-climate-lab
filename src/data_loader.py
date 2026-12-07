@@ -31,6 +31,7 @@ COUNTER_NAMES = [
 # 13 fog, 14 rain, 15 snow, 16 hail, 17 thunder, 18 tornado, 19 FIPS code
 
 def build_input_glob(years):
+    """Return the input file pattern for one, two, or three dataset years."""
     if years == 1:
         return "data/gsod/2022/*.csv"
     elif years == 2:
@@ -41,6 +42,10 @@ def build_input_glob(years):
         raise ValueError("years must be 1, 2, or 3")
 
 def create_spark_session(cores=4):
+    """Create a local Spark session using the configured partition and temp settings.
+
+    A core count of zero selects all available local cores (`local[*]`).
+    """
     master = "local[*]" if cores == 0 else f"local[{cores}]"
     spark = (
         SparkSession.builder
@@ -55,12 +60,18 @@ def create_spark_session(cores=4):
 
 
 def persist_if_enabled(rdd):
+    """Persist an RDD in memory and disk unless `NO_CACHE=1` is set."""
     if NO_CACHE:
         return rdd
     return rdd.persist(StorageLevel.MEMORY_AND_DISK)
 
 
 def num(x, missing, convert, counters, counter_name):
+    """Parse a numeric field, count missing values, and convert valid values.
+
+    Blank strings and the GSOD sentinel value return `None`; `convert` handles
+    any required unit conversion.
+    """
     # Check the missing-value code FIRST, then convert the unit
     if x.strip() == "":
         counters[counter_name].add(1)
@@ -73,6 +84,7 @@ def num(x, missing, convert, counters, counter_name):
 
 
 def season_of(month, lat):
+    """Return the meteorological season, adjusted for the latitude's hemisphere."""
     if lat is None:
         return "unknown"
     north = {12: "winter", 1: "winter", 2: "winter",
@@ -87,10 +99,16 @@ def season_of(month, lat):
 
 
 def f_to_c(v):
+    """Convert a temperature in Fahrenheit to Celsius."""
     return (v - 32) * 5 / 9
 
 
 def parse_precipitation(value, attribute, counters):
+    """Parse GSOD precipitation and return millimetres for complete reports.
+
+    Blank values, the 99.99-inch sentinel, and attributes outside A-G are
+    counted as missing and returned as `None`.
+    """
     if value.strip() == "":
         counters["missing_precip"].add(1)
         return None
@@ -110,6 +128,11 @@ def parse_precipitation(value, attribute, counters):
     return precip * 25.4
 
 def parse(line, countries, counters):
+    """Parse one GSOD CSV row into the project's fixed record layout.
+
+    Invalid rows return `None` and update the relevant accumulator. Valid
+    records include converted measurements, weather flags, and the FIPS code.
+    """
     if "STATION" in line[:10]:
         counters["header_lines_removed"].add(1)
         return None
@@ -156,6 +179,11 @@ def parse(line, countries, counters):
 
 
 def load_data(spark, input_glob=DEFAULT_GLOB):
+    """Load, parse, and optionally persist weather records from the input glob.
+
+    Country names are broadcast to the workers. Returns the cleaned RDD and
+    its parsing accumulators.
+    """
     sc = spark.sparkContext
     sc.addPyFile(__file__)
 

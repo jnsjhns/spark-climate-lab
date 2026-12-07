@@ -5,6 +5,11 @@ from io_utils import write_text
 
 
 def build_combined_summary(run_tag):
+    """Combine the temperature and precipitation summary and validation files.
+
+    Raises `FileNotFoundError` if any report for the requested run tag is
+    missing, and returns the combined content as lines.
+    """
     reports = [
         ("TEMPERATURE SUMMARY", os.path.join(
             "output", "temperature", run_tag, "summary_temperature.txt"

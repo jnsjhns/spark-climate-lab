@@ -10,16 +10,23 @@ OUTPUT_DIR = "output"
 
 
 def to_csv_line(row):
+    """Serialize a row as CSV, rounding floating-point values to three decimals."""
     buf = io.StringIO()
     values = [round(v, 3) if isinstance(v, float) else v for v in row]
     csv.writer(buf, lineterminator="").writerow(values)
     return buf.getvalue()
 
 def iter_header(header, lines):
+    """Yield a CSV header before the rows in a partition."""
     yield header
     yield from lines
 
 def save_csv(sc, rows, header, name, subdir="", run_tag=""):
+    """Write rows as one CSV file with a header under the output directory.
+
+    RDD output is coalesced to one part file, then moved from a temporary
+    Spark output directory to its final filename.
+    """
     out_dir = os.path.join(OUTPUT_DIR, subdir, run_tag) if run_tag else os.path.join(OUTPUT_DIR, subdir)
     os.makedirs(out_dir, exist_ok=True)
     tmp = os.path.join(out_dir, "_tmp_" + name)
@@ -39,6 +46,7 @@ def save_csv(sc, rows, header, name, subdir="", run_tag=""):
 
 
 def write_text(name, lines, subdir="", run_tag=""):
+    """Write lines to a text report under the output directory."""
     out_dir = os.path.join(OUTPUT_DIR, subdir, run_tag) if run_tag else os.path.join(OUTPUT_DIR, subdir)
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, name), "w") as fh:
@@ -46,6 +54,11 @@ def write_text(name, lines, subdir="", run_tag=""):
 
 
 def append_runtime(analysis, run_tag, runtime_seconds, cache_mode):
+    """Append a runtime row and migrate the earlier four-column CSV schema.
+
+    The cache mode is added to old rows as `MEMORY_AND_DISK`; unexpected
+    headers or malformed legacy rows raise an error.
+    """
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     path = os.path.join(OUTPUT_DIR, "runtime.csv")
     write_header = not os.path.exists(path) or os.path.getsize(path) == 0
@@ -90,6 +103,10 @@ def append_runtime(analysis, run_tag, runtime_seconds, cache_mode):
 
 
 def wait_for_enter(prompt):
+    """Wait for Enter, using `/dev/tty` when standard input is not a terminal.
+
+    Raise an error if no interactive terminal is available for the UI wait.
+    """
     if sys.stdin.isatty():
         input(prompt)
         return

@@ -20,7 +20,11 @@ SUBDIR = "temperature"
 
 
 def slope(points):
-    """Least-squares slope of (x, y) points. Returns (slope, n)."""
+    """Calculate the least-squares slope of `(x, y)` points.
+
+    Return `(None, n)` if there are fewer than two points or the x values do
+    not vary.
+    """
     n = len(points)
     if n < 2:
         return None, n
@@ -35,6 +39,11 @@ def slope(points):
 
 
 def monthly_temperature_per_station(records):
+    """Calculate monthly station averages from valid daily mean temperatures.
+
+    Each result includes country, station, year, month, average Celsius, and
+    the number of valid station-days.
+    """
     return (
         records
         .filter(lambda r: r[7] is not None)
@@ -46,6 +55,11 @@ def monthly_temperature_per_station(records):
 
 
 def monthly_temperature_per_country(monthly_station):
+    """Aggregate monthly station averages into country averages.
+
+    Station averages are weighted by their valid-day counts, not averaged
+    equally; the output also includes station-day and station counts.
+    """
     return (
         monthly_station
         .map(lambda r: ((r[0], r[3], r[4]), (r[5] * r[6], r[6], 1)))
@@ -66,6 +80,7 @@ def monthly_temperature_per_country(monthly_station):
 
 
 def yearly_temperature_per_station(records):
+    """Calculate yearly average temperatures and valid-day counts per station."""
     return (
         records
         .filter(lambda r: r[7] is not None)
@@ -77,6 +92,7 @@ def yearly_temperature_per_station(records):
 
 
 def consistent_stations(yearly_station, years, min_days=MIN_DAYS):
+    """Keep stations with enough valid days in every requested year."""
     enough = yearly_station.filter(lambda r: r[5] >= min_days)
     good_keys = (
         enough
@@ -93,7 +109,11 @@ def consistent_stations(yearly_station, years, min_days=MIN_DAYS):
 
 
 def yearly_temperature_per_country(yearly_station):
-    """Weighted by valid days (sums and counts, not an average of averages)."""
+    """Calculate yearly country averages weighted by valid station-days.
+
+    The result includes the average, total valid days, and distinct station
+    count for each country and year.
+    """
     return (
         yearly_station
         .map(lambda r: ((r[0], r[3]), (r[4] * r[5], r[5], 1)))
@@ -104,6 +124,7 @@ def yearly_temperature_per_country(yearly_station):
 
 
 def temperature_trend_per_station(stable_station):
+    """Calculate a per-year linear temperature slope for each stable station."""
     return (
         stable_station
         .map(lambda r: ((r[0], r[1], r[2]), (r[3], r[4])))
@@ -115,6 +136,11 @@ def temperature_trend_per_station(stable_station):
 
 
 def temperature_trend_per_country(yearly_country, years):
+    """Calculate country-level linear trends from yearly country averages.
+
+    Results include the number of years, maximum station count, and slope in
+    degrees Celsius per year.
+    """
     return (
         yearly_country
         .map(lambda r: (r[0], (r[1], r[2], r[4])))
@@ -128,21 +154,28 @@ def temperature_trend_per_country(yearly_country, years):
 
 
 def _valid_for_ranking(r, years):
+    """Check that a country is mapped and meets the period and station requirements."""
     return r[0] != "UNMAPPED" and r[1] == years and r[2] >= MIN_STATIONS
 
 
 def top_warming_countries(trend_country, years, n=10):
+    """Return the n strongest warming trends among eligible countries."""
     return (trend_country.filter(lambda r: _valid_for_ranking(r, years))
             .sortBy(lambda r: r[3], ascending=False).take(n))
 
 
 def top_cooling_countries(trend_country, years, n=10):
+    """Return the n strongest cooling trends among eligible countries."""
     return (trend_country.filter(lambda r: _valid_for_ranking(r, years))
             .sortBy(lambda r: r[3], ascending=True).take(n))
 
 
 def warmest_year(yearly_country):
-    """Global mean per year, weighted by station-days, consistent stations only."""
+    """Return yearly global means and the warmest year.
+
+    Means are weighted by valid station-days; input data should contain the
+    consistent stations selected for the multi-year comparison.
+    """
     per_year = (
         yearly_country
         .map(lambda r: (r[1], (r[2] * r[3], r[3])))
@@ -154,7 +187,13 @@ def warmest_year(yearly_country):
 
 
 def top_max_temperature_stations(records, n=10):
+    """Return the highest daily maximum per station, ordered across stations.
+
+    When a station has the same maximum on multiple dates, the earliest date
+    is kept.
+    """
     def hottest_record(a, b):
+        """Keep the higher maximum, preferring the earlier date on ties."""
         if a[0] != b[0]:
             return a if a[0] > b[0] else b
         return a if a[1] <= b[1] else b
@@ -177,6 +216,7 @@ def top_max_temperature_stations(records, n=10):
 def save_results(sc, monthly, monthly_country, yearly_station, yearly_country,
                  trend_station, trend_country, top_warming, top_cooling,
                  top_stations, warmest, run_tag, period_label):
+    """Save temperature tables and write the analysis summary for one run."""
     ranked = lambda rows: [(i + 1,) + row for i, row in enumerate(rows)]
     country_header = "rank,country_name,n_years,n_stations,trend_c_per_year"
 

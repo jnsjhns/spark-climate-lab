@@ -22,6 +22,12 @@ MIN_STATIONS = 3
 
 
 def seasonal_precipitation_per_country(rdd):
+    """Return (country, season, average_mm, reported_days) rows.
+
+    Only valid measurements with a mapped country and known season are used.
+    Sums and counts are combined with reduceByKey, so the average is weighted
+    by reported station-days.
+    """
 
     # Keep records with valid precipitation,
     # known countries and known seasons
@@ -58,6 +64,11 @@ def seasonal_precipitation_per_country(rdd):
     return results
 
 def wettest_countries(rdd):
+    """Rank countries by average daily precipitation.
+
+    Missing measurements and unmapped countries are excluded. Each result
+    contains the country, its average in mm and its valid station-day count.
+    """
 
     # Keep valid precipitation measurements
     valid_rdd = rdd.filter(
@@ -94,6 +105,14 @@ def wettest_countries(rdd):
     )
 
 def wettest_countries_filtered(rdd):
+    """Rank mapped countries that meet the reporting coverage thresholds.
+
+    All mapped station-days form the coverage denominator, while only valid
+    precipitation contributes to the average. Distinct stations are counted
+    once per country before applying the day, coverage and station thresholds.
+    Results include the average, reported and total days, coverage percentage
+    and distinct station count.
+    """
 
     # Keep records with known countries
     known_countries = rdd.filter(

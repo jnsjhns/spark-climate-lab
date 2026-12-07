@@ -6,11 +6,16 @@ FIELD_IDX = [7, 8, 9, 10, 11, 12]
 
 
 def field_statistics(records):
-    """One pass: min/max per converted field and sanity-check counts."""
+    """Calculate field ranges and temperature, wind, and rain sanity counts.
+
+    A single distributed aggregate collects minima, maxima, and violation
+    counts for the converted measurement fields.
+    """
     n = len(FIELD_IDX)
     zero = ([float("inf")] * n, [float("-inf")] * n, [0, 0, 0, 0])
 
     def seq(acc, r):
+        """Add one record's measurements and checks to a partition accumulator."""
         mins, maxs, bad = acc
         for i, idx in enumerate(FIELD_IDX):
             v = r[idx]
@@ -33,6 +38,7 @@ def field_statistics(records):
         return acc
 
     def comb(a, b):
+        """Merge two partition accumulators into one result."""
         return ([min(x, y) for x, y in zip(a[0], b[0])],
                 [max(x, y) for x, y in zip(a[1], b[1])],
                 [x + y for x, y in zip(a[2], b[2])])
@@ -41,6 +47,7 @@ def field_statistics(records):
 
 
 def date_coverage(records):
+    """Return each year's first date, last date, and record count."""
     return sorted(
         records
         .map(lambda r: (r[2], (r[1], r[1], 1)))
@@ -50,6 +57,7 @@ def date_coverage(records):
 
 
 def country_month_profile(monthly, country):
+    """Return a country's monthly temperature means weighted by valid days."""
     return sorted(
         monthly
         .filter(lambda r: r[0] == country)
@@ -61,6 +69,7 @@ def country_month_profile(monthly, country):
 
 
 def unmapped_codes(records):
+    """Count records for each FIPS code without a country mapping."""
     return (records.filter(lambda r: r[6] == "UNMAPPED")
             .map(lambda r: (r[19], 1)).reduceByKey(add).collect())
 
@@ -68,6 +77,7 @@ def unmapped_codes(records):
 def build_validation_report(records, monthly, yearly_station, n_records,
                             counter_values, years_global, top_warming,
                             top_cooling, top_stations, min_days, period_label):
+    """Build the temperature validation report from analysis RDDs and metrics."""
     mins, maxs, bad = field_statistics(records)
 
     lines = [f"TEMPERATURE VALIDATION (GSOD {period_label})",
@@ -120,6 +130,11 @@ def build_validation_report(records, monthly, yearly_station, n_records,
     return lines
 
 def build_precipitation_validation(records, seasonal_results):
+    """Build precipitation quality checks and verify seasonal aggregation counts.
+
+    The report includes missing and unusual values, country coverage, and a
+    comparison between eligible input observations and aggregated counts.
+    """
 
     total = records.count()
 
